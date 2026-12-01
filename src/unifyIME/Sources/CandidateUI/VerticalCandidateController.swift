@@ -439,19 +439,23 @@ public class VerticalCandidateController: CandidateController {
         keyLabelStripView.setNeedsDisplay(keyLabelStripView.frame)
 
         scrollTimer?.invalidate()
+        // 計時器排在主 RunLoop，回呼同樣在主執行緒；明確標示以符合 @MainActor 隔離。
         scrollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { _ in
-            self.scrollTimer?.invalidate()
-            self.scrollTimer = nil
+            MainActor.assumeIsolated { self.finishScroll(visibleRowIndexes) }
+        }
+    }
 
-            self.tableView.scrollRowToVisible(visibleRowIndexes.lowerBound)
+    private func finishScroll(_ visibleRowIndexes: NSRange) {
+        scrollTimer?.invalidate()
+        scrollTimer = nil
 
-            let finalSelected = self.selectedCandidateIndex
-            if finalSelected != UInt.max, visibleRowIndexes.contains(Int(finalSelected)) {
-                // Reset the key label strip highlight after the scroll.
-                self.keyLabelStripView.highlightedIndex =
-                    Int(finalSelected) - visibleRowIndexes.location
-                self.keyLabelStripView.setNeedsDisplay(self.keyLabelStripView.frame)
-            }
+        tableView.scrollRowToVisible(visibleRowIndexes.lowerBound)
+
+        let finalSelected = selectedCandidateIndex
+        if finalSelected != UInt.max, visibleRowIndexes.contains(Int(finalSelected)) {
+            // Reset the key label strip highlight after the scroll.
+            keyLabelStripView.highlightedIndex = Int(finalSelected) - visibleRowIndexes.location
+            keyLabelStripView.setNeedsDisplay(keyLabelStripView.frame)
         }
     }
 }
@@ -603,13 +607,7 @@ extension VerticalCandidateController: NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func layoutCandidateView() {
-        if Thread.isMainThread {
-            doLayoutCandidateView()
-        } else {
-            DispatchQueue.main.sync { [self] in
-                doLayoutCandidateView()
-            }
-        }
+        doLayoutCandidateView()
     }
 
     private func doLayoutCandidateView() {

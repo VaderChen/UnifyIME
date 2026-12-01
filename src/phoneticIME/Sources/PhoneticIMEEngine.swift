@@ -596,7 +596,7 @@ enum PhoneticIMECore {
         }
     }
 
-    private static func baseDisplayedSegments(for state: UnifiedCompositionState) -> [ComposedSegment] {
+    static func baseDisplayedSegments(for state: UnifiedCompositionState) -> [ComposedSegment] {
         let lockedBase: [ComposedSegment]
         if let protected = protectedSegments(for: state) {
             lockedBase = protected
@@ -650,7 +650,7 @@ enum PhoneticIMECore {
     /// 候選排序使用的滑動窗口（以中文字音節計）。設定檔預設 6，
     /// 可用 UNIFYIME_CANDIDATE_WINDOW_LENGTH 覆寫，環境變數優先。
     private static var candidateWindowLength: Int {
-        let environment = ProcessInfo.processInfo.environment["UNIFYIME_CANDIDATE_WINDOW_LENGTH"].flatMap(Int.init)
+        let environment = getenv("UNIFYIME_CANDIDATE_WINDOW_LENGTH").flatMap { Int(String(cString: $0)) }
         let configured = environment ?? loadCandidateWindowLengthFromConfig()
         return min(max(configured, 2), 32)
     }
@@ -674,14 +674,13 @@ enum PhoneticIMECore {
     }
 
     private static func stabilizePrefixBeforeAppend(state: inout UnifiedCompositionState) {
-        let all = state.allReadings
+        let count = state.readings.count + state.trailingReadings.count
+        // 最短視窗 2、至少回溯 1，且只鎖長度至少 2 的詞。短片段無須讀取設定檔。
+        guard count >= 5 else { return }
         let windowLength = candidateWindowLength
-        guard all.count > windowLength else { return }
-        // 每次操作只讀一次設定；下一次操作仍能取得更新後的設定。
-        // 保留最多 2 個音節的邊界回溯，讓跨詞組仍有機會修正。
         let rollback = min(2, windowLength - 1)
-        let cutoff = all.count - windowLength - rollback
-        guard cutoff > 0 else { return }
+        let cutoff = count - windowLength - rollback
+        guard cutoff >= 2 else { return }
         let segments = resolvedSegmentsRespectingOverrides(for: state)
         for segment in segments where segment.length > 1 && segment.start + segment.length <= cutoff {
             let key = CompositionSegmentKey(start: segment.start, length: segment.length, reading: segment.reading)
@@ -701,7 +700,9 @@ enum PhoneticIMECore {
             let key = CompositionSegmentKey(start: start, length: length, reading: reading)
             let prefix = CandidateScoringInput.precedingValues(segments: walkedSegments, before: start)
             return SessionCtl.traditionalChineseProvider.readingWalker.rankedCandidates(
-                tokens, start: start, length: length, precedingValues: prefix, limit: visibleCandidateLimit
+                tokens, start: start, length: length, precedingValues: prefix,
+                followingValue: CandidateScoringInput.followingValue(segments: walkedSegments, at: start + length),
+                limit: visibleCandidateLimit
             ).map {
                 CandidateEntry(text: $0.unit.surface, languageID: focus.languageID, replacementKey: key)
             }

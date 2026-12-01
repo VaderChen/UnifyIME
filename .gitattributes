@@ -2,3 +2,16 @@
 *.mlmodel binary
 *.pt binary
 *.bin binary
+
+# 大型詞庫為產生資料：固定 LF 換行避免跨平台整檔變動；GitHub 預設摺疊差異。
+# 目前以一般 Git 物件保存（單檔 < 25 MB）。若改用 Git LFS，須先安裝 git-lfs
+# 並以 `git lfs migrate import` 轉換既有歷史，不可只在此處加入 filter=lfs。
+*.tsv text eol=lf
+*.jsonl text eol=lf
+src/unifyIME/Resources/phrase_map.tsv linguist-generated=true
+src/unifyIME/Resources/common_map.tsv linguist-generated=true
+src/englishIME/Resources/english_words.tsv linguist-generated=true
+lexicons/imported_entries.jsonl linguist-generated=true
+# 上下文表末欄可為空值，保留 TSV 的分隔字元。
+src/unifyIME/Resources/context_usage.tsv linguist-generated=true whitespace=-blank-at-eol
+src/englishIME/Resources/mixed_english_usage.json linguist-generated=true

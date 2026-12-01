@@ -402,7 +402,6 @@ struct MultilingualPrediction {
 enum UnifiedCompositionEngine {
     private static let phoneticIME = PhoneticIME()
     private static let bopomofoScalars = CharacterSet(charactersIn: "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˇˋˊ˙")
-    private static let englishRawAllowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'-")
     private static let maxChineseCoverageRawLength = 12
 
     private static func predictionMaterialized(
@@ -752,12 +751,6 @@ enum UnifiedCompositionEngine {
         )
     }
 
-    private static func displayText(for prediction: UnifiedCompositionPrediction) -> String {
-        let segmentsText = prediction.presentation.displayedSegments.map(\.value).joined()
-        if !segmentsText.isEmpty { return segmentsText }
-        return prediction.presentation.markedText
-    }
-
     private static func coveredRawLength(for prediction: UnifiedCompositionPrediction, state: UnifiedCompositionState) -> Int {
         let segmentRaw = prediction.presentation.displayedSegments.reduce(0) { $0 + $1.rawLength }
         if segmentRaw > 0 { return segmentRaw }
@@ -774,18 +767,6 @@ enum UnifiedCompositionEngine {
             penalty += 1000
         }
         return penalty
-    }
-
-    private static func isEnglishRawCandidate(_ token: String) -> Bool {
-        guard !token.isEmpty else { return false }
-        var letterCount = 0
-        for scalar in token.unicodeScalars {
-            guard scalar.isASCII, englishRawAllowed.contains(scalar) else { return false }
-            if CharacterSet.letters.contains(scalar) {
-                letterCount += 1
-            }
-        }
-        return letterCount >= 2
     }
 
     private static func prunedCoveragesByStart(_ coverages: [RawSpanCoverage], limitPerStart: Int) -> [Int: [RawSpanCoverage]] {
@@ -857,9 +838,14 @@ enum UnifiedCompositionEngine {
                 for range in activeRanges {
                     for start in range.lowerBound..<range.upperBound {
                         guard chars[start].isLetter else { continue }
+                        var token = ""
+                        var letters = 0
                         for end in (start + 1)...range.upperBound {
-                            let token = String(chars[start..<end])
-                            guard isEnglishRawCandidate(token) else { continue }
+                            let character = chars[end - 1]
+                            guard character.isASCII, character.isLetter || character == "'" || character == "-" else { break }
+                            token.append(character)
+                            if character.isLetter { letters += 1 }
+                            guard letters >= 2 else { continue }
                             let exactCandidates = EnglishIMEEngine.exactSurfaceCandidates(for: token)
                             let canExtend = EnglishIMEEngine.canExtendToken(token)
 
@@ -882,9 +868,7 @@ enum UnifiedCompositionEngine {
                             // bopomofo fallback. Exact English candidates still
                             // outrank this, but raw latin should beat low-value
                             // Chinese fallback coverages.
-                            let isPureLetterSpan = token.unicodeScalars.allSatisfy {
-                                $0.isASCII && CharacterSet.letters.contains($0)
-                            }
+                            let isPureLetterSpan = letters == end - start
                             let fallbackScore: Double
                             if isPureLetterSpan {
                                 // Keep provisional english above garbage bopomofo,
@@ -904,7 +888,8 @@ enum UnifiedCompositionEngine {
                                 )
                             )
 
-                            if let exact = exactCandidates.first {
+                            if let canonical = exactCandidates.first {
+                                let exact = EnglishIMEEngine.mixedSurface(for: token, canonical: canonical)
                                 let score = Double(token.count * 100) - qualityPenaltyCached(exact) - 1
                                 result.append(
                                     RawSpanCoverage(
@@ -968,8 +953,7 @@ enum UnifiedCompositionEngine {
                         }
                         let signature = predictionSignature(for: candidateState, targetID: target.id)
                         var text = predictedTextCache[signature] ?? {
-                            let prediction = target.behavior.predict(candidateState)
-                            let displayed = displayText(for: prediction)
+                            let displayed = target.behavior.previewText(candidateState)
                             predictedTextCache[signature] = displayed
                             return displayed
                         }()

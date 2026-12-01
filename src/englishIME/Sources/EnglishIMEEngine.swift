@@ -81,7 +81,7 @@ private enum EnglishLexiconStore {
         exactCandidates(for: normalized).contains { $0.surface.caseInsensitiveCompare(surface) == .orderedSame }
     }
 
-    private static func resourceURL(named name: String, ext: String) -> URL? {
+    fileprivate static func resourceURL(named name: String, ext: String) -> URL? {
         if let bundled = Bundle.main.url(forResource: name, withExtension: ext) {
             return bundled
         }
@@ -115,12 +115,66 @@ private enum EnglishLexiconStore {
     }
 }
 
+/// 自動混打另用英語語料辨認連續拼字。獨立英文模式仍依使用者查詢的原詞庫選字。
+private enum MixedEnglishUsage {
+    private struct Source: Decodable {
+        let format: Int
+        let frequencies: [String: [String]]
+    }
+    private struct Index {
+        var weights: [String: Int] = [:]
+        var prefixes: Set<String> = []
+    }
+    private static let index: Index = {
+        var result = Index()
+        guard let url = EnglishLexiconStore.resourceURL(named: "mixed_english_usage", ext: "json"),
+              let data = try? Data(contentsOf: url),
+              let source = try? JSONDecoder().decode(Source.self, from: data), source.format == 1 else { return result }
+        for (key, words) in source.frequencies {
+            guard let frequency = Int(key) else { continue }
+            // 詞頻以每十億詞的次數取常用對數。沿用既有混打邊界分數的權重尺度。
+            let weight = max(180, min(600, frequency + 180))
+            for word in words {
+                result.weights[word] = weight
+                var prefix = word
+                // 已見過的前綴也已建好所有較短前綴，可在此停止。
+                while prefix.utf8.count > 1 {
+                    prefix.removeLast()
+                    if !result.prefixes.insert(prefix).inserted { break }
+                }
+            }
+        }
+        return result
+    }()
+
+    static func weight(for normalized: String) -> Int? { index.weights[normalized] }
+    static func canExtend(_ normalized: String) -> Bool { index.prefixes.contains(normalized) }
+}
+
 private func normalizeEnglishToken(_ token: String) -> String {
-    guard !token.isEmpty else { return "" }
-    let normalized = token.lowercased()
-    let allowed = normalized.allSatisfy { $0.isLetter || $0 == "'" || $0 == "-" }
-    guard allowed, normalized.contains(where: \.isLetter) else { return "" }
-    return normalized
+    var hasLetter = false
+    var hasUppercase = false
+    for byte in token.utf8 {
+        switch byte {
+        case 97...122:
+            hasLetter = true
+        case 65...90:
+            hasLetter = true
+            hasUppercase = true
+        case 39, 45:
+            continue
+        case 128...255:
+            // 非 ASCII 仍依原規則比對完整字素與 Unicode 小寫。
+            let normalized = token.lowercased()
+            guard normalized.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "-" }),
+                  normalized.contains(where: \.isLetter) else { return "" }
+            return normalized
+        default:
+            return ""
+        }
+    }
+    guard hasLetter else { return "" }
+    return hasUppercase ? token.lowercased() : token
 }
 
 private func isViableEnglishReading(_ normalized: String) -> Bool {
@@ -159,6 +213,44 @@ private func isExplicitEnglishBoundary(_ token: String) -> Bool {
 }
 
 struct EnglishIMEEngine: CompositionLanguageBehavior {
+    static func mixedSurface(for token: String, canonical: String) -> String {
+        if canonical == token || canonical.caseInsensitiveCompare(token) == .orderedSame { return token }
+        // 匯入別名可能與另一個常見拼字相同。只有別名證據較強時才自動展開。
+        let normalized = normalizeEnglishToken(token)
+        guard let usage = MixedEnglishUsage.weight(for: normalized) else { return canonical }
+        let canonicalWeight = EnglishLexiconStore.exactCandidates(for: normalized)
+            .first(where: { $0.surface == canonical })?.weight
+        return canonicalWeight.map { usage > $0 } == true ? token : canonical
+    }
+
+    static func mixedEnglishEvidence(for token: String) -> (surface: String, weight: Int)? {
+        let normalized = normalizeEnglishToken(token)
+        guard !normalized.isEmpty else { return nil }
+        let usage = MixedEnglishUsage.weight(for: normalized)
+        if let entry = EnglishLexiconStore.exactCandidates(for: normalized).first {
+            // 明確別名可以展開，純大小寫差異保留使用者的拼字。
+            if let usage, usage > entry.weight { return (token, usage) }
+            let literal = entry.surface == token || entry.surface.caseInsensitiveCompare(token) == .orderedSame
+            return (literal ? token : entry.surface, entry.weight)
+        }
+        return usage.map { (token, $0) }
+    }
+
+    static func canExtendMixedEnglishToken(_ token: String) -> Bool {
+        let normalized = normalizeEnglishToken(token)
+        guard !normalized.isEmpty else { return false }
+        return EnglishLexiconStore.canExtend(prefix: normalized) || MixedEnglishUsage.canExtend(normalized)
+    }
+
+    static func mixedEnglishSupportsShortToken(_ token: String) -> Bool {
+        let normalized = normalizeEnglishToken(token)
+        return (2...3).contains(normalized.count) && MixedEnglishUsage.weight(for: normalized) != nil
+    }
+
+    static func bestLexiconEntry(for token: String) -> (surface: String, weight: Int)? {
+        EnglishLexiconStore.exactCandidates(for: normalizeEnglishToken(token)).first.map { ($0.surface, $0.weight) }
+    }
+
     static func exactSurfaceCandidates(for token: String) -> [String] {
         let normalized = normalizeEnglishToken(token)
         guard !normalized.isEmpty else { return [] }

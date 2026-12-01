@@ -264,9 +264,7 @@ extension SessionCtl {
         return syllables
     }
 
-    static func overridePhraseLockedMap(for allReadings: [String]) -> [Int: ComposedSegment] {
-        guard !allReadings.isEmpty else { return [:] }
-        let phraseEntries: [(syllables: [String], reading: String, value: String)] = overrideCharacterMap.compactMap { reading, values in
+    private static let phraseLockEntries = Dictionary(grouping: overrideCharacterMap.compactMap { reading, values -> (syllables: [String], reading: String, value: String)? in
             guard let value = values.first else { return nil }
             let syllables = splitReadingIntoSyllables(reading)
             guard syllables.count > 1 else { return nil }
@@ -274,16 +272,18 @@ extension SessionCtl {
         }.sorted {
             if $0.syllables.count != $1.syllables.count { return $0.syllables.count > $1.syllables.count }
             return $0.reading.count > $1.reading.count
-        }
+        }, by: { $0.syllables[0] })
 
+    static func overridePhraseLockedMap(for allReadings: [String]) -> [Int: ComposedSegment] {
+        guard !allReadings.isEmpty else { return [:] }
         var locked: [Int: ComposedSegment] = [:]
         var index = 0
         while index < allReadings.count {
             var matched: (syllables: [String], reading: String, value: String)?
-            for entry in phraseEntries {
+            for entry in phraseLockEntries[allReadings[index]] ?? [] {
                 let end = index + entry.syllables.count
                 guard end <= allReadings.count else { continue }
-                if Array(allReadings[index..<end]) == entry.syllables {
+                if allReadings[index..<end].elementsEqual(entry.syllables) {
                     matched = entry
                     break
                 }

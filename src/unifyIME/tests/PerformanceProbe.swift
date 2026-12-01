@@ -36,12 +36,26 @@ enum PerformanceProbe {
             let stores = (0..<3).map { _ in LexiconStore(overrideCharacterMap: [:]) }
             let stats = (0..<3).map { _ in LexiconStore.loadPhraseContextStats() }
             result["cold_ms"] = elapsed(since: started)
-            let warm = DispatchTime.now().uptimeNanoseconds
+            let preparation = DispatchTime.now().uptimeNanoseconds
             let readings = Array(stores[0].commonCharacterMap.keys.sorted().prefix(512))
+            result["key_sort_ms"] = elapsed(since: preparation)
+            // 每個實例先填入相同 512 個鍵，之後單獨量快取命中，不混入排序或雜湊。
+            let misses = DispatchTime.now().uptimeNanoseconds
+            for store in stores {
+                for reading in readings { _ = store.resolveCandidates(for: reading) }
+            }
+            result["cache_fill_ms"] = elapsed(since: misses)
+            let warm = DispatchTime.now().uptimeNanoseconds
+            var found = 0
+            for index in 0..<12_000 {
+                found += stores[index % stores.count].resolveCandidates(for: readings[index % readings.count]).count
+            }
+            result["lookup_ms"] = elapsed(since: warm)
+            result["candidate_count"] = found
+            // 保留原測項完整候選摘要，另外核對輸出內容。
             for index in 0..<12_000 {
                 digest.add(stores[index % stores.count].resolveCandidates(for: readings[index % readings.count]).joined(separator: "\t"))
             }
-            result["lookup_ms"] = elapsed(since: warm)
             withExtendedLifetime((stores, stats)) {
                 result["phrase_readings"] = stores[0].phraseCandidateMap.count
                 result["stats_surfaces"] = stats[0].surfaceWeights.count

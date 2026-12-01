@@ -97,6 +97,9 @@ struct CandidateSelectionContext {
     let precedingValues: [String]
     let followingTokens: [InputToken]
     let focusedToken: String
+    var followingValue: String? = nil
+    var referenceSurface: String?
+    var unknownCompound = false
     var legacyModelCoordinates: LegacyModelCoordinates? = nil
 }
 

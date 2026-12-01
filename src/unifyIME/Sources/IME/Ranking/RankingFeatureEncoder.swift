@@ -248,8 +248,7 @@ struct RankingFeatureEncoder {
     }
 
     private func phraseLogWeight(forSurface surface: String) -> Double {
-        guard let weight = Self.phraseStats.surfaceWeights[surface], weight > 0 else { return 0.0 }
-        return log1p(weight) / 10.0
+        Self.phraseStats.modelLogWeight(for: surface)
     }
 
     private func normalizedReadingCount(forReading reading: String) -> Double {

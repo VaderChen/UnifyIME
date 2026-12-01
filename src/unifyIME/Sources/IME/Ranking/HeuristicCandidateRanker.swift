@@ -5,7 +5,7 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
     private static let spanCalibration: [String: [Int: Double]] = {
         // 每個詞形只計一次，異讀不能重複增加字的背景頻率。
         let words = phraseStats.surfaceWeights.filter {
-            (2...8).contains($0.key.count) && LexiconStore.isDisplayableCandidate($0.key)
+            $0.value > 0 && (2...8).contains($0.key.count) && LexiconStore.isDisplayableCandidate($0.key)
         }
         var characters: [Character: Double] = [:]
         var wordMass = 0.0
@@ -21,7 +21,7 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         var result: [String: [Int: Double]] = [:]
         for (reading, candidates) in phraseStats.readingSurfaceWeights {
             var references: [Int: (String, Double)] = [:]
-            for (word, weight) in candidates where words[word] != nil {
+            for (word, weight) in candidates where weight > 0 && words[word] != nil {
                 let length = word.count
                 if let current = references[length],
                    current.1 > weight || (current.1 == weight && current.0 < word) { continue }
@@ -35,7 +35,11 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
                 }
                 let association = (log(weight / wordMass) - independent) * 120
                 let bound = 500.0 * Double(length - 1)
-                let evidence = min(bound, max(-bound, association)) * weight / (weight + 1)
+                var evidence = min(bound, max(-bound, association)) * weight / (weight + 1)
+                if let spoken = ChineseUsageContext.association(for: word), spoken > evidence {
+                    // 詞形語料補足稀少讀音的證據。讀音本身的觀測愈多，補正愈小。
+                    evidence += (spoken - evidence) / (1 + sqrt(weight))
+                }
                 let referenceCorpus = min(log10(weight + 1) * 120, 500) * Double(length)
                 // 相同讀音與跨度扣除同一基準，同音候選分差不變。
                 result[reading, default: [:]][length] = evidence - referenceCorpus
@@ -49,7 +53,7 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
             reading: unit.readingOrToken, surface: unit.surface)
         let preference = PersonalVocabularyStore.bonus(language: unit.languageID,
             reading: unit.readingOrToken, surface: unit.surface)
-        return score(unit: unit, count: count, preference: preference)
+        return score(unit: unit, count: count, preference: preference, context: context)
     }
 
     func scores(units: [CandidateUnit], context: CandidateSelectionContext) -> [Double] {
@@ -65,19 +69,24 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
                     ? PersonalVocabularyStore.entries(reading: key.reading).reduce(into: [:]) { $0[$1.surface] = $1.priority } : [:]
             }
             return score(unit: unit, count: counts[key]?[unit.surface] ?? 0,
-                preference: Double(preferences[key]?[unit.surface] ?? 0))
+                preference: Double(preferences[key]?[unit.surface] ?? 0), context: context)
         }
     }
 
-    private func score(unit: CandidateUnit, count: Int, preference: Double) -> Double {
+    private func score(unit: CandidateUnit, count: Int, preference: Double, context: CandidateSelectionContext) -> Double {
         // 名次只作有界先驗；候選清單變長不能抵銷全部個人偏好。
-        let rankPenalty = min(log2(Double(max(0, unit.baseRank)) + 1.0) * 40.0, 240.0)
         let usageBonus = count > 0 ? min(log2(Double(count) + 1.0) * 40.0, 400.0) : 0.0
         // 語料證據按涵蓋字數計入，避免每多切一個詞就多領固定獎勵。
         // 同音排序只在此計分，呼叫端不得再加使用紀錄或個人偏好。
         let lexiconReading = unit.lexiconReading ?? unit.readingOrToken
-        let weight = Self.phraseStats.readingSurfaceWeights[lexiconReading]?[unit.surface] ?? 0
+        let phraseWeight = Self.phraseStats.readingSurfaceWeights[lexiconReading]?[unit.surface]
+        let weight = phraseWeight ?? 0
         let matchesSpan = unit.languageID == "zh-Hant" && unit.surface.count == unit.spanLength
+        // 只有擴充詞庫收錄、沒有詞頻的詞，順位先驗退一席。保留候選及選取學習。
+        let supplemental = matchesSpan && unit.spanLength > 1 && phraseWeight == 0
+            && !LexiconStore.isInCommonMap(reading: lexiconReading, surface: unit.surface)
+        let rank = Double(max(0, unit.baseRank)) + (supplemental ? 1 : 0)
+        let rankPenalty = min(log2(rank + 1) * 40, 240)
         let corpusBonus = matchesSpan
             && unit.spanLength > 1 && weight.isFinite && weight > 0
             ? min(log10(weight + 1.0) * 120.0, 500.0) * Double(unit.spanLength) : 0.0
@@ -89,6 +98,10 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         // 隨觀察量增加而下降，避免少見詞只因結合度高便改掉正常單字。
         let uncertainty = unit.inferredToneCount > 0
             ? 500.0 * Double(max(0, unit.spanLength - 1)) / sqrt(max(0, weight) + 1.0) : 0.0
-        return corpusBonus + calibration + usageBonus + preference - rankPenalty - toneCost - uncertainty
+        let usageContext = matchesSpan && unit.spanLength == 1 ? context.referenceSurface.map {
+            ChineseUsageContext.adjustment(for: unit.surface, relativeTo: $0, left: context.precedingValues.last,
+                right: context.followingValue, unknownCompound: context.unknownCompound)
+        } ?? 0 : 0
+        return usageContext + corpusBonus + calibration + usageBonus + preference - rankPenalty - toneCost - uncertainty
     }
 }

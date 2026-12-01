@@ -10,6 +10,7 @@ enum CompositionLanguageSetting: String {
 protocol CompositionLanguageBehavior {
     func feed(token: String, state: inout UnifiedCompositionState)
     func predict(_ state: UnifiedCompositionState) -> UnifiedCompositionPrediction
+    func previewText(_ state: UnifiedCompositionState) -> String
     func resolveCandidates(for reading: String) -> [String]
     func resolveWalk(_ readings: [String]) -> [ComposedSegment]
     func resolveCommittedText(allReadings: [String]) -> String
@@ -27,6 +28,12 @@ protocol CompositionLanguageBehavior {
     func reverseReadings(for sentence: String, reverseMap: [String: [String]]) -> [String]?
     func simulateIncrementalInput(readings: [String]) -> String
     func keySequence(for readings: [String]) -> String
+}
+
+extension CompositionLanguageBehavior {
+    func previewText(_ state: UnifiedCompositionState) -> String {
+        predict(state).presentation.markedText
+    }
 }
 
 struct CompositionLanguageTarget {
@@ -85,6 +92,14 @@ struct BopomofoChineseBehavior: CompositionLanguageBehavior {
 
     func predict(_ state: UnifiedCompositionState) -> UnifiedCompositionPrediction {
         PhoneticIMECore.predict(state)
+    }
+
+    func previewText(_ state: UnifiedCompositionState) -> String {
+        // 混打切分只需要正文，尚未移動選字游標時可直接沿用同一組詞段。
+        if state.selectedCandidateIndex == 0 {
+            return PhoneticIMECore.baseDisplayedSegments(for: state).lazy.map(\.value).joined(separator: "")
+        }
+        return predict(state).presentation.markedText
     }
 
     func resolveCandidates(for reading: String) -> [String] {

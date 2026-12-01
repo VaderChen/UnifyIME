@@ -83,8 +83,7 @@ struct SentenceFeatureEncoder {
     }
 
     private static func phraseLogWeight(for surface: String) -> Double {
-        guard let weight = phraseStats.surfaceWeights[surface], weight > 0 else { return 0.0 }
-        return log1p(weight) / 10.0
+        phraseStats.modelLogWeight(for: surface)
     }
 
     private static func bigramWeight(_ lhs: String, _ rhs: String) -> Double {

@@ -50,6 +50,7 @@ public protocol CandidateControllerDelegate: AnyObject {
 }
 
 @objc(VTCandidateController)
+@MainActor
 public class CandidateController: NSWindowController {
     @objc public weak var delegate: CandidateControllerDelegate? {
         didSet {
@@ -58,35 +59,21 @@ public class CandidateController: NSWindowController {
     }
 
     @objc public var selectedCandidateIndex: UInt = .max
+    /// 候選窗只能在主執行緒操作；由 @MainActor 保證，不再從背景執行緒同步等待主執行緒。
     @objc public var visible: Bool = false {
         didSet {
-            guard let window else { return }
+            guard visible, let window else { return }
             let alreadyVisible = window.isVisible
-            if visible {
-                if Thread.isMainThread {
-                    NSApp.setActivationPolicy(.regular)
-                    NSApp.activate(ignoringOtherApps: false)
-                    window.alphaValue = 1
-                    window.orderFrontRegardless()
-                    window.makeKeyAndOrderFront(nil)
-                    window.displayIfNeeded()
-                } else {
-                    DispatchQueue.main.sync {
-                        NSApp.setActivationPolicy(.regular)
-                        NSApp.activate(ignoringOtherApps: false)
-                        window.alphaValue = 1
-                        window.orderFrontRegardless()
-                        window.makeKeyAndOrderFront(nil)
-                        window.displayIfNeeded()
-                    }
-                }
-                if !alreadyVisible {
-                    NSAccessibility.post(element: window, notification: .created)
-                    NSAccessibility
-                        .post(element: window, notification: .focusedWindowChanged)
-                }
-            } else {
-                return
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: false)
+            window.alphaValue = 1
+            window.orderFrontRegardless()
+            window.makeKeyAndOrderFront(nil)
+            window.displayIfNeeded()
+            if !alreadyVisible {
+                NSAccessibility.post(element: window, notification: .created)
+                NSAccessibility
+                    .post(element: window, notification: .focusedWindowChanged)
             }
         }
     }
@@ -149,17 +136,7 @@ public class CandidateController: NSWindowController {
     @objc(setWindowTopLeftPoint:bottomOutOfScreenAdjustmentHeight:)
     public func set(windowTopLeftPoint: NSPoint, bottomOutOfScreenAdjustmentHeight height: CGFloat)
     {
-        if Thread.isMainThread {
-            doSet(
-                windowTopLeftPoint: windowTopLeftPoint, bottomOutOfScreenAdjustmentHeight: height)
-        } else {
-            DispatchQueue.main.sync {
-                self.doSet(
-                    windowTopLeftPoint: windowTopLeftPoint,
-                    bottomOutOfScreenAdjustmentHeight: height
-                )
-            }
-        }
+        doSet(windowTopLeftPoint: windowTopLeftPoint, bottomOutOfScreenAdjustmentHeight: height)
     }
 
     func doSet(windowTopLeftPoint: NSPoint, bottomOutOfScreenAdjustmentHeight height: CGFloat) {

@@ -51,3 +51,35 @@ python3 scripts/import_lexicons.py --apply
 ### Wikidata
 
 Wikidata 的主命名空間結構化資料依 [CC0](https://www.wikidata.org/wiki/Wikidata:Licensing) 提供。每個匯入名稱可依 Q 編號回查 `https://www.wikidata.org/wiki/Q…`；來源查詢與下載檔雜湊保留於 manifest 與本機快照。名稱收錄不代表原廠背書。
+
+## 繁中上下文統計
+
+`src/unifyIME/Resources/context_usage.tsv` 提供既有候選的主要詞性、相鄰詞性分布、單字獨立使用率與多字詞結合度。建表時合併下列來源，輸出彙總統計。輸入法離線讀取此檔。完整讀音與可選詞仍由原有字詞庫提供。
+
+- Universal Dependencies 的 Chinese GSD 維護團隊提供繁體中文詞性與斷詞。本表使用 r2.16 的訓練集，來源檔 SHA-256 為 `4d1c91109b90deb44037387b67337683f3dd8372dd6e2e09a63eaceccfea6a7e`。[UD Chinese GSD r2.16](https://github.com/UniversalDependencies/UD_Chinese-GSD/tree/r2.16)
+- Hermit Dave 的 FrequencyWords 繁中前五萬詞頻表取自 OPUS OpenSubtitles 2018，用來估計日常詞形與字的出現比例。版本為 `f8a65e6ddc17e0baa2e366a909986798d8dbe55b`，檔案 SHA-256 為 `b3bfa426ebd05225b1963cd557ce844d52912c5534c08b40ebeaec8768f36034`。[FrequencyWords 繁中資料與授權](https://github.com/hermitdave/FrequencyWords/tree/f8a65e6ddc17e0baa2e366a909986798d8dbe55b)
+- 教育部重編國語辭典使用本目錄 manifest 中的萌典快照。依釋義及例句的斷詞結果統計觀測次數與前後文，原文與例句未收錄於統計表。著作者與授權詳見上方教育部標示。
+
+GSD 與 FrequencyWords 詞頻資料採 CC BY-SA 4.0。本專案將兩者轉換成統計欄位並與辭典觀測彙整，產生的統計表依相同授權提供。[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+在 macOS 準備上述版本的 `zh_gsd-ud-train.conllu`、`zh_tw_50k.txt` 與既有的萌典快照後，可在專案根目錄重建。斷詞使用系統 ICU 的繁中詞界規則，跨系統版本可能出現差異。
+
+```sh
+python3 scripts/build_context_stats.py \
+  --treebank zh_gsd-ud-train.conllu \
+  --subtitles zh_tw_50k.txt \
+  --moedict data/lexicon-import/moedict.json.xz \
+  --output src/unifyIME/Resources/context_usage.tsv
+```
+
+## 混打用英文詞頻
+
+混打引擎使用 wordfreq 3.0.2 的英文詞頻，估計連續字母組成英文詞的可能性。此統計表隨程式離線提供。重建使用上游語料，輸入測試的例句與答案均不參與建表。[wordfreq 3.0.2](https://doi.org/10.5281/zenodo.7199437)
+
+原始統計由 Robyn Speer 等人彙整多種語料，資料採 CC BY-SA 4.0。衍生資源 `mixed_english_usage.json` 保留來源標示並使用相同授權。各語料的貢獻者與授權詳見上游清單。[wordfreq 資料來源與授權](https://github.com/rspeer/wordfreq/blob/v3.0.2/README.md#license) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+下載指定版本的英文資料檔，核對 SHA-256 為 `dffae8066b78dce0a6667cf5f58e567054f902674667090a7ac8a8a44628b05c`，然後在專案根目錄重建。[固定版本英文詞頻檔](https://raw.githubusercontent.com/rspeer/wordfreq/372f6dbb3bd2ad4b675a3b18b94d44d0dd5fea8b/wordfreq/data/large_en.msgpack.gz)
+
+```sh
+python3 src/englishIME/scripts/build_mixed_english_usage.py large_en.msgpack.gz src/englishIME/Resources/mixed_english_usage.json
+```

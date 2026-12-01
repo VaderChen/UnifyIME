@@ -107,27 +107,40 @@ struct ReadingWalker {
         // 先保留精確分詞中的完整詞，補調僅限仍由單字組成的連續缺口。
         // 避免補救候選跨過合法詞界，例如把既有三字詞的末字拆給下一詞。
         let exact = path(in: 0..<tokens.count, allowToneCompletion: false)
+        func canRecoverTone(at index: Int) -> Bool {
+            let segment = exact[index]
+            guard segment.length == 1 else { return false }
+            guard index > 0, index + 1 < exact.count else { return true }
+            // 精確音節已組成常見的助詞結構時，在助詞兩側保留原有詞界。
+            return !ChineseUsageContext.isAttestedParticle(segment.value, after: exact[index - 1].value,
+                before: exact[index + 1].value)
+        }
+
         var result: [ComposedSegment] = []
         var index = 0
         while index < exact.count {
-            guard exact[index].length == 1 else {
-                result.append(exact[index]); index += 1; continue
+            guard canRecoverTone(at: index) else {
+                result.append(exact[index])
+                index += 1
+                continue
             }
             let start = index
-            while index < exact.count && exact[index].length == 1 { index += 1 }
-            if index - start > 1 {
+            index += 1
+            while index < exact.count && canRecoverTone(at: index) { index += 1 }
+            // 全部音節都已標調時，第二輪的候選與精確分詞相同。
+            if index - start > 1 && exact[start..<index].contains(where: { !lexicon.containsToneMark($0.reading) }) {
                 let range = exact[start].start..<(exact[index - 1].start + 1)
                 result.append(contentsOf: path(in: range, allowToneCompletion: true))
             } else {
-                result.append(exact[start])
+                result.append(contentsOf: exact[start..<index])
             }
         }
         // 分詞完成後固定跨度；只在同讀音詞內以已選左文做有界 AI 排序。
         var contextual: [ComposedSegment] = []
         var prefix: [String] = []
-        for segment in result {
+        for (index, segment) in result.enumerated() {
             let ranked = rankedCandidates(tokens, start: segment.start, length: segment.length,
-                precedingValues: prefix, limit: 1)
+                precedingValues: prefix, followingValue: index + 1 < result.count ? result[index + 1].value : nil, limit: 1)
             let value = ranked.first?.unit.surface ?? segment.value
             contextual.append(ComposedSegment(languageID: segment.languageID, reading: segment.reading,
                 value: value, start: segment.start, length: segment.length, rawLength: segment.rawLength))
@@ -143,18 +156,38 @@ struct ReadingWalker {
     }
 
     func rankedCandidates(_ tokens: [InputToken], start: Int, length: Int,
-                          precedingValues: [String], limit: Int) -> [RankedCandidate] {
-        guard let input = inputForSpan(tokens, start: start, length: length, precedingValues: precedingValues) else { return [] }
+                          precedingValues: [String], followingValue: String? = nil, limit: Int) -> [RankedCandidate] {
+        guard let input = inputForSpan(tokens, start: start, length: length, precedingValues: precedingValues, followingValue: followingValue) else { return [] }
         return ranker.ranked(units: input.units, context: input.context, limit: limit)
     }
 
     func inputForSpan(_ tokens: [InputToken], start: Int, length: Int,
-                      precedingValues: [String]) -> CandidateScoringInput? {
+                      precedingValues: [String], followingValue: String? = nil) -> CandidateScoringInput? {
         guard start >= 0, length > 0, length <= 8, start <= tokens.count,
               length <= tokens.count - start else { return nil }
         let matches = lexicon.compositionMatches(readings: tokens[start..<(start + length)].map(\.rawValue))
-        return CandidateScoringInput.make(matches: matches, tokens: tokens,
-            start: start, length: length, precedingValues: precedingValues)
+        guard var input = CandidateScoringInput.make(matches: matches, tokens: tokens,
+            start: start, length: length, precedingValues: precedingValues) else { return nil }
+        input.context.followingValue = followingValue
+        if length == 1 {
+            input.context.referenceSurface = input.units.first?.surface
+            // 無整詞的相鄰兩音節才使用獨立用字率；已有詞段尊重原詞頻。
+            let before = precedingValues.last
+            func isIsolatedHan(_ value: String?) -> Bool {
+                guard let value else { return true }
+                return value.count == 1 && value.unicodeScalars.allSatisfy(HanCharacter.contains)
+            }
+            if (before != nil || followingValue != nil), isIsolatedHan(before), isIsolatedHan(followingValue) {
+                func lacksWord(at index: Int) -> Bool {
+                    guard index >= 0, index + 1 < tokens.count else { return false }
+                    let reading = tokens[index].rawValue + tokens[index + 1].rawValue
+                    return lexicon.phraseCandidateMap[reading] == nil && lexicon.commonCharacterMap[reading] == nil
+                }
+                input.context.unknownCompound = (before == nil || lacksWord(at: start - 1))
+                    && (followingValue == nil || lacksWord(at: start))
+            }
+        }
+        return input
     }
 
     // 固定分詞路徑的上下文分數；離線比較亦使用相同局部座標及已選左文。
@@ -162,11 +195,12 @@ struct ReadingWalker {
         var cursor = 0
         var prefix: [String] = []
         var total = 0.0
-        for segment in segments {
+        for (index, segment) in segments.enumerated() {
             guard segment.start == cursor, segment.length > 0,
                   segment.length <= tokens.count - cursor else { return nil }
             guard let input = inputForSpan(tokens, start: cursor,
-                length: segment.length, precedingValues: prefix),
+                length: segment.length, precedingValues: prefix,
+                followingValue: index + 1 < segments.count ? segments[index + 1].value : nil),
                   segment.reading == input.context.combinedToken,
                   segment.languageID == input.context.languageID else { return nil }
             let score: Double

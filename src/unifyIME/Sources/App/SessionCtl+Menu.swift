@@ -105,6 +105,8 @@ extension SessionCtl {
         applyCandidateEngineMode(.traditionalOnly, sender: sender)
     }
 
+#if DEBUG
+    // 開發用：依賴工作區 Python 腳本，正式版不編入。
     @objc
     private func handleRetrainMenu(_ sender: Any?) {
         guard let retrainScriptURL else {
@@ -167,12 +169,12 @@ extension SessionCtl {
                 process.waitUntilExit()
                 let payload = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 let lines = payload.split(separator: "\n").map(String.init)
-                let kv = Dictionary(uniqueKeysWithValues: lines.compactMap { line -> (String, String)? in
+                let kv = Dictionary(lines.compactMap { line -> (String, String)? in
                     guard let index = line.firstIndex(of: "=") else { return nil }
                     let key = String(line[..<index])
                     let value = String(line[line.index(after: index)...])
                     return (key, value)
-                })
+                }, uniquingKeysWith: { _, latest in latest })
                 DispatchQueue.main.async {
                     if process.terminationStatus == 0 {
                         let status = kv["status"] ?? "installed"
@@ -196,6 +198,7 @@ extension SessionCtl {
             }
         }
     }
+#endif
 
     @objc
     private func handleOpenLogsMenu(_ sender: Any?) {}

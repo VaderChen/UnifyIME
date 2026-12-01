@@ -12,7 +12,7 @@ RES_DIR="$APP_DIR/Contents/Resources"
 INPUT_METHODS_DIR="$HOME/Library/Input Methods"
 INSTALL_DIR="$INPUT_METHODS_DIR/$APP_NAME"
 HOST_ARCH="${UNIFYIME_ARCH:-${FASTCHIME_ARCH:-$(uname -m)}}"
-MACOS_TARGET="${UNIFYIME_MACOS_TARGET:-${FASTCHIME_MACOS_TARGET:-13.0}}"
+MACOS_TARGET="${UNIFYIME_MACOS_TARGET:-${FASTCHIME_MACOS_TARGET:-15.0}}"
 DEPLOY_MODE="${UNIFYIME_DEPLOY:-${FASTCHIME_DEPLOY:-0}}"
 SKIP_SIGN="${UNIFYIME_SKIP_SIGN:-${FASTCHIME_SKIP_SIGN:-0}}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-${UNIFYIME_SIGN_IDENTITY:-${FASTCHIME_SIGN_IDENTITY:--}}}"
@@ -88,7 +88,6 @@ remove_stale_input_methods() {
     display_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist" 2>/dev/null || true)"
 
     if [[ "$app_id" == "$current_id" ]] \
-      || [[ "$app_id" == com.vader.inputmethod.* ]] \
       || [[ "$app_id" == dev.vader.inputmethod.FastChIME.* ]] \
       || [[ "$app_id" == com.vader.inputmethod.FastChIME* ]] \
       || [[ "$app_id" == com.vader.inputmethod.UnifyIME* ]] \
@@ -152,6 +151,7 @@ BUILD_DISPLAY="$BUILD_VERSION build ${BUILD_CLOCK[9,12]}"
 cp "$ROOT/Resources/Bopomofo.tiff" "$RES_DIR/Bopomofo.tiff"
 cp "$ROOT/Resources/English.tiff" "$RES_DIR/English.tiff"
 cp "$ROOT/Resources/common_map.tsv" "$RES_DIR/common_map.tsv"
+cp "$ROOT/Resources/context_usage.tsv" "$RES_DIR/context_usage.tsv"
 cp "$ROOT/Resources/phrase_map.tsv" "$RES_DIR/phrase_map.tsv"
 cp "$WORKSPACE_ROOT/lexicons/README.md" "$RES_DIR/Lexicon-Licenses.md"
 cp "$ROOT/Resources/IMEConfig.json" "$RES_DIR/IMEConfig.json"
@@ -200,7 +200,6 @@ if [[ "$DEPLOY_MODE" == "1" && "${UNIFYIME_SKIP_DEPLOY:-${FASTCHIME_SKIP_DEPLOY:
   killall UnifyIME >/dev/null 2>&1 || true
   killall "快捷中文測試" >/dev/null 2>&1 || true
   killall TextInputMenuAgent >/dev/null 2>&1 || true
-  killall cfprefsd >/dev/null 2>&1 || true
   pkill -f "$INSTALL_DIR/Contents/MacOS/UnifyIME" >/dev/null 2>&1 || true
   pkill -f "$INSTALL_DIR/Contents/MacOS/UnifyIME basicSelWindow" >/dev/null 2>&1 || true
   open -gja "$INSTALL_DIR"

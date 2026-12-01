@@ -160,8 +160,11 @@ enum ReleaseUpdater {
         guard process.terminationStatus == 0 else { throw failure("更新檔驗證或準備失敗（\(URL(fileURLWithPath: executable).lastPathComponent)），尚未變更目前安裝。") }
         return data
     }
+    /// 正式發布使用的 Developer ID 團隊；只接受同一團隊簽署的更新。
+    static let teamIdentifier = "8QB2QM35YM"
     private static func verifyApp(_ app: URL, identifier: String) throws {
-        _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", "=identifier \"\(identifier)\" and anchor apple generic", app.path])
+        let requirement = "=identifier \"\(identifier)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
+        _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, app.path])
         _ = try run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path])
     }
     private static func prepareDownloaded(_ download: URL, update: Update, expected: String) throws -> URL {

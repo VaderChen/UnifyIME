@@ -57,6 +57,11 @@ def final_text_from_probe_output(output: str) -> str:
 
 
 def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="unifyime-raw-selftest-") as directory:
+        return run_cases(Path(directory))
+
+
+def run_cases(directory: Path) -> int:
     CASES = load_cases()
     failures: list[tuple[int, str, str, str, str]] = []
     skipped: list[tuple[int, str, str]] = []
@@ -72,7 +77,7 @@ def main() -> int:
     for category, entries in cases_by_category.items():
         probe_cmd = PROBE_BATCH_COMMANDS[category]
         action_cmd = ACTION_BATCH_COMMANDS[category]
-        probe_input_path = Path(tempfile.gettempdir()) / f"unifyime_probe_input_batch_{category}.txt"
+        probe_input_path = directory / f"unifyime_probe_input_batch_{category}.txt"
         with probe_input_path.open("w", encoding="utf-8") as handle:
             for _, sentence in entries:
                 handle.write(sentence + "\n")
@@ -130,7 +135,7 @@ def main() -> int:
         if not batch_rows:
             continue
 
-        batch_path = Path(tempfile.gettempdir()) / f"unifyime_raw_selftest_batch_{category}.jsonl"
+        batch_path = directory / f"unifyime_raw_selftest_batch_{category}.jsonl"
         with batch_path.open("w", encoding="utf-8") as handle:
             for row in batch_rows:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")

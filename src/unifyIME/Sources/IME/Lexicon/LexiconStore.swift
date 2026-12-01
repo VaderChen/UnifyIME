@@ -7,6 +7,12 @@ struct LexiconStore {
         let readingCandidateCounts: [String: Int]
         let readingBestLengths: [String: Int]
 
+        // 已發布模型與訓練器對已收錄詞採用最低權重 1；規則分詞使用原始權重。
+        func modelLogWeight(for surface: String) -> Double {
+            guard let weight = surfaceWeights[surface] else { return 0 }
+            return log1p(max(1, weight)) / 10
+        }
+
         static let empty = PhraseContextStats(
             surfaceWeights: [:],
             readingSurfaceWeights: [:],
@@ -19,10 +25,10 @@ struct LexiconStore {
     private static let allowedCandidatePunctuation = CharacterSet(charactersIn: "，。、！？：；（）「」『』《》〈〉—…．·")
     // 資源在程序生命週期內不變，共用底層資料；覆寫與查詢快取仍屬於各實例。
     private static let sourceCommonCharacterMap = loadCommonCharacterMap()
-    private static let sourcePhraseCandidateMap = loadPhraseCandidateMap()
+    private static let phraseData = loadPhraseData()
+    private static var sourcePhraseCandidateMap: [String: [String]] { phraseData.candidates }
     private static let sourceReadingPrefixes = loadReadingPrefixes(
         phraseCandidateMap: sourcePhraseCandidateMap, commonCharacterMap: sourceCommonCharacterMap)
-    private static let phraseContextStats = readPhraseContextStats()
     private static let sourceCharacterReadings: [Character: Set<String>] = {
         var result: [Character: Set<String>] = [:]
         for (reading, values) in sourceCommonCharacterMap {
@@ -57,7 +63,7 @@ struct LexiconStore {
     let commonCharacterMap: [String: [String]]
     let readingPrefixes: Set<String>
 
-    private static func resourceURL(named name: String, ext: String) -> URL? {
+    static func resourceURL(named name: String, ext: String) -> URL? {
         if let bundled = Bundle.main.url(forResource: name, withExtension: ext) {
             return bundled
         }
@@ -275,70 +281,50 @@ struct LexiconStore {
         }
     }
 
-    private static func loadPhraseCandidateMap() -> [String: [String]] {
-        var weighted = [String: [(phrase: String, weight: Double)]]()
-        guard let url = resourceURL(named: "phrase_map", ext: "tsv"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return [:]
-        }
-        for line in text.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard parts.count >= 2 else { continue }
-            let reading = String(parts[0])
-            let phrase = String(parts[1])
-            guard !reading.isEmpty, !phrase.isEmpty else { continue }
-            let weight = parts.count >= 3 ? Double(parts[2]) ?? 0.0 : 0.0
-            if weighted[reading]?.contains(where: { $0.phrase == phrase }) != true {
-                weighted[reading, default: []].append((phrase: phrase, weight: weight))
-            }
-        }
-        // Sort each reading's candidates by weight descending
-        var result = [String: [String]]()
-        for (reading, entries) in weighted {
-            result[reading] = entries
-                .sorted { $0.weight > $1.weight }
-                .map(\.phrase)
-        }
-        return result
+    static func isInCommonMap(reading: String, surface: String) -> Bool {
+        sourceCommonCharacterMap[reading]?.contains(surface) == true
     }
 
     static func loadPhraseContextStats() -> PhraseContextStats {
-        phraseContextStats
+        phraseData.stats
     }
 
-    private static func readPhraseContextStats() -> PhraseContextStats {
+    private static func loadPhraseData() -> (candidates: [String: [String]], stats: PhraseContextStats) {
         guard let url = resourceURL(named: "phrase_map", ext: "tsv"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return .empty
+            return ([:], .empty)
         }
-
+        var candidates = [String: [String]]()
         var surfaceWeights = [String: Double]()
         var readingSurfaceWeights = [String: [String: Double]]()
-        var readingCandidateCounts = [String: Int]()
         var readingBestLengths = [String: Int]()
+        var readingCandidateCounts = [String: Int]()
 
         for line in text.split(whereSeparator: \.isNewline) {
             let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard parts.count >= 2 else { continue }
+            guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
             let reading = String(parts[0])
             let phrase = String(parts[1])
-            guard !reading.isEmpty, !phrase.isEmpty else { continue }
-
-            let rawWeight = parts.count >= 3 ? Double(parts[2]) ?? 1.0 : 1.0
-            guard rawWeight.isFinite else { continue }
-            let weight = max(rawWeight, 1.0)
-            surfaceWeights[phrase] = max(surfaceWeights[phrase] ?? 0.0, weight)
-            readingSurfaceWeights[reading, default: [:]][phrase] = max(readingSurfaceWeights[reading]?[phrase] ?? 0, weight)
+            let rawWeight = parts.count >= 3 ? Double(parts[2]) ?? 0 : 0
+            let weight = rawWeight.isFinite ? max(0, rawWeight) : 0
+            // 訓練器以來源列數編碼此模型特徵，同詞異權重也計入。
             readingCandidateCounts[reading, default: 0] += 1
-            readingBestLengths[reading] = max(readingBestLengths[reading] ?? 0, phrase.count)
+            let previous = readingSurfaceWeights[reading]?[phrase]
+            if previous == nil {
+                candidates[reading, default: []].append(phrase)
+                readingBestLengths[reading] = max(readingBestLengths[reading] ?? 0, phrase.count)
+            }
+            if let previous, previous >= weight { continue }
+            readingSurfaceWeights[reading, default: [:]][phrase] = weight
+            surfaceWeights[phrase] = max(surfaceWeights[phrase] ?? 0, weight)
         }
-
-        return PhraseContextStats(
-            surfaceWeights: surfaceWeights,
-            readingSurfaceWeights: readingSurfaceWeights,
-            readingCandidateCounts: readingCandidateCounts,
-            readingBestLengths: readingBestLengths
-        )
+        // 同權重保留來源順序；重複詞條以最高權重參與排序及計分。
+        for (reading, weights) in readingSurfaceWeights where weights.count > 1 {
+            candidates[reading]?.sort { weights[$0]! > weights[$1]! }
+        }
+        let stats = PhraseContextStats(surfaceWeights: surfaceWeights, readingSurfaceWeights: readingSurfaceWeights,
+            readingCandidateCounts: readingCandidateCounts, readingBestLengths: readingBestLengths)
+        return (candidates, stats)
     }
 
     private static func loadReadingPrefixes(
@@ -349,57 +335,41 @@ struct LexiconStore {
         for key in phraseCandidateMap.keys {
             insertProperPrefixes(of: key, into: &prefixes)
         }
-        for key in commonCharacterMap.keys {
+        for key in commonCharacterMap.keys where phraseCandidateMap[key] == nil {
             insertProperPrefixes(of: key, into: &prefixes)
         }
         return prefixes
     }
 
     private static func insertProperPrefixes(of reading: String, into prefixes: inout Set<String>) {
-        var prefix = ""
-        for character in reading.dropLast() {
-            prefix.append(character)
-            prefixes.insert(prefix)
+        var prefix = reading.dropLast()
+        // 較長前綴已存在時，它的所有較短前綴也都已登錄。
+        while !prefix.isEmpty && prefixes.insert(String(prefix)).inserted {
+            prefix = prefix.dropLast()
         }
     }
 
-    private func appendCandidates(forReading reading: String, into merged: inout [String], seen: inout Set<String>, limit: Int? = nil) {
-        let startCount = merged.count
-        let preferPhrasesFirst = reading.count > 1
-
-        if let overrides = overrideCharacterMap[reading], !overrides.isEmpty {
-            for value in overrides where !seen.contains(value) {
-                seen.insert(value)
-                merged.append(value)
-                if let limit, merged.count - startCount >= limit { return }
-            }
+    private func appendCandidates(forReading reading: String, into merged: inout [String], seen: inout Set<String>) {
+        func append(_ values: [String]?) {
+            guard let values else { return }
+            for value in values where seen.insert(value).inserted { merged.append(value) }
         }
-        let candidateSources: [[String]]
-        if preferPhrasesFirst {
-            candidateSources = [
-                phraseCandidateMap[reading] ?? [],
-                commonCharacterMap[reading] ?? []
-            ]
+        append(overrideCharacterMap[reading])
+        if reading.count > 1 {
+            append(phraseCandidateMap[reading])
+            append(commonCharacterMap[reading])
         } else {
-            candidateSources = [
-                commonCharacterMap[reading] ?? [],
-                phraseCandidateMap[reading] ?? []
-            ]
-        }
-        for source in candidateSources {
-            for value in source where !seen.contains(value) {
-                seen.insert(value)
-                merged.append(value)
-                if let limit, merged.count - startCount >= limit { return }
-            }
+            append(commonCharacterMap[reading])
+            append(phraseCandidateMap[reading])
         }
     }
 
     private func isSingleSyllableReading(_ reading: String) -> Bool {
-        let symbolCount = reading.filter { char in
-            !String(char).unicodeScalars.contains { Self.toneMarks.contains($0) }
-        }.count
-        return symbolCount > 0 && symbolCount <= 4
+        var count = 0
+        for character in reading where !character.unicodeScalars.contains(where: Self.toneMarks.contains) {
+            count += 1
+            if count > 4 { return false }
+        }
+        return count > 0
     }
-
 }

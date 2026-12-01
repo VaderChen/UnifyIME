@@ -17,7 +17,8 @@ enum MixedCompositionResolver {
     private static let bopomofoGarbageSet = CharacterSet(
         charactersIn: "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˇˋˊ˙"
     )
-    private static let englishCoverageCandidateCache = BoundedLRUCache<String, [RawSpanCoverage]>(capacity: 256)
+    private typealias EnglishMatch = (coverage: RawSpanCoverage, isExact: Bool, selectionScore: Double)
+    private static let englishCoverageCandidateCache = BoundedLRUCache<String, [EnglishMatch]>(capacity: 256)
     private static let incrementalTailReanalysisLength = 12
     private static let incrementalMergeCache = BoundedLRUCache<String, MixedMergeAnalysis>(capacity: 256)
 
@@ -35,16 +36,33 @@ enum MixedCompositionResolver {
                 primaryState: primaryState)
         }
         let window = sourceWindow(state: primaryState, rawBuffer: rawBuffer, behavior: primaryBehavior)
+        // 獨立查詢沿用英文正式名稱。跨語言片段則使用實際輸入的拼字。
         let exactFullEnglishCandidate = EnglishIMEEngine.exactSurfaceCandidates(for: rawBuffer).first
+            ?? (rawBuffer.count >= 4 ? EnglishIMEEngine.mixedEnglishEvidence(for: rawBuffer)?.surface : nil)
         let hasExactFullEnglishMatch = exactFullEnglishCandidate != nil
-        let hasStableEnglishPrefix = isStableWholeEnglishPrefix(rawBuffer)
+        let hasStableEnglishPrefix = !hasExactFullEnglishMatch && isStableWholeEnglishPrefix(rawBuffer)
         // 短英文也可能是完整注音鍵序；詞庫已有中文依據時保留中文路徑。
         let pendingReading = primaryState.currentReading
         let lexicon = SessionCtl.traditionalChineseProvider.lexicon
         let hasExactPendingChinese = !(lexicon.commonCharacterMap[pendingReading] ?? []).isEmpty
         let ambiguousShortEnglish = rawBuffer.count <= 3 && (hasExactPendingChinese ||
             primarySegments.contains { LexiconStore.isDisplayableCandidate($0.value) })
-        let prefersWholeEnglishSpan = (hasExactFullEnglishMatch && !ambiguousShortEnglish) || hasStableEnglishPrefix
+        // 純字母也是連續第一聲的有效鍵序。整段可精確組成有詞頻的中文詞時，
+        // 仍可從候選窗選英文，預設組字保留完整中文。
+        let hasFullChineseWord = window.map { source -> Bool in
+            guard (2...8).contains(source.range.count) else { return false }
+            let syllables = Array(source.state.allReadings[source.range])
+            let weights = LexiconStore.loadPhraseContextStats().readingSurfaceWeights
+            if weights[syllables.joined()]?.contains(where: {
+                $0.value > 0 && $0.key.count == syllables.count && LexiconStore.isDisplayableCandidate($0.key)
+            }) == true { return true }
+            guard syllables.contains(where: { !lexicon.containsToneMark($0) }) else { return false }
+            return lexicon.compositionMatches(readings: syllables).contains {
+                (weights[$0.reading]?[$0.surface] ?? 0) > 0
+            }
+        } ?? false
+        let prefersWholeEnglishSpan = !hasFullChineseWord
+            && ((hasExactFullEnglishMatch && !ambiguousShortEnglish) || hasStableEnglishPrefix)
         let previousIncrementalAnalysis = cachedIncrementalAnalysis(
             for: String(rawBuffer.dropLast())
         )
@@ -63,7 +81,7 @@ enum MixedCompositionResolver {
             fixedPrimaryCoverages = [RawSpanCoverage(targetID: primaryTargetID, start: 0,
                 end: rawBuffer.count, text: value, score: 100_000)]
         }
-        if !prefersWholeEnglishSpan {
+        if !prefersWholeEnglishSpan && !hasFullChineseWord {
             let strongEnglishCoverages = strongestExactEnglishCoverages(in: rawBuffer)
             if !strongEnglishCoverages.isEmpty {
                 // Keep only the stable Chinese prefix before the first exact
@@ -79,12 +97,6 @@ enum MixedCompositionResolver {
                 fixedPrimaryCoverages = nonOverlappingCoverages(stablePrimaryPrefix + strongEnglishCoverages)
             }
         }
-        let analyzed = MixedMergeSupport.analyze(
-            rawBuffer: rawBuffer,
-            primaryTargetID: primaryTargetID,
-            fixedPrimaryCoverages: fixedPrimaryCoverages,
-            preferIncrementalTailOptimization: previousIncrementalAnalysis != nil
-        )
         var analysis: MixedMergeAnalysis
         if prefersWholeEnglishSpan,
            let englishTargetID = CompositionLanguageRegistry.targets.first(where: { $0.id == "english-ime" })?.id {
@@ -96,7 +108,8 @@ enum MixedCompositionResolver {
                 text: englishText,
                 score: (hasExactFullEnglishMatch ? 1_000_000 : 900_000) + Double(rawBuffer.count * 100)
             )
-            var detected = analyzed.detectedEnglishCandidates
+            // 已確定整段英文時，保留英文候選，直接使用整段覆蓋。
+            var detected = detectedEnglishCandidates(in: rawBuffer)
             if !detected.contains(where: {
                 $0.rawStart == 0 && $0.rawEnd == rawBuffer.count && $0.text == englishText
             }) {
@@ -112,7 +125,12 @@ enum MixedCompositionResolver {
                 detectedEnglishCandidates: detected
             )
         } else {
-            analysis = analyzed
+            analysis = MixedMergeSupport.analyze(rawBuffer: rawBuffer, primaryTargetID: primaryTargetID,
+                fixedPrimaryCoverages: fixedPrimaryCoverages,
+                preferIncrementalTailOptimization: previousIncrementalAnalysis != nil)
+            if hasFullChineseWord {
+                return MixedCompositionResolution(analysis: analysis, materializedState: nil)
+            }
         }
         if let englishText = exactFullEnglishCandidate,
            !analysis.detectedEnglishCandidates.contains(where: {
@@ -129,7 +147,7 @@ enum MixedCompositionResolver {
         if !pendingReading.isEmpty, !hasExactPendingChinese,
            BopomofoOrderCorrection.normalize(pendingReading) != nil,
            !pendingRaw.isEmpty, rawBuffer.hasSuffix(pendingRaw),
-           EnglishIMEEngine.exactSurfaceCandidates(for: pendingRaw).isEmpty,
+           EnglishIMEEngine.mixedEnglishEvidence(for: pendingRaw) == nil,
            !prefersWholeEnglishSpan {
             return MixedCompositionResolution(analysis: analysis, materializedState: nil)
         }
@@ -212,8 +230,8 @@ enum MixedCompositionResolver {
                 let prefix = String(characters[offset..<limit])
                 let englishEnd = separated.isEmpty ? strongestExactEnglishCoverages(in: prefix).filter {
                     $0.end >= maxMixedRawBufferLength / 2 && $0.end < prefix.count
-                        && !EnglishIMEEngine.exactSurfaceCandidates(
-                            for: String(characters[(offset + $0.start)..<(offset + $0.end)])).isEmpty
+                        && EnglishIMEEngine.mixedEnglishEvidence(
+                            for: String(characters[(offset + $0.start)..<(offset + $0.end)])) != nil
                 }.map { offset + $0.end }.max() : nil
                 end = separated.max() ?? englishEnd ?? boundaries.max() ?? limit
             }
@@ -358,6 +376,7 @@ enum MixedCompositionResolver {
             let suffix = String(characters.suffix(from: end))
             if !suffix.isEmpty,
                !EnglishIMEEngine.isExactWord(suffix),
+               EnglishIMEEngine.mixedEnglishEvidence(for: suffix) == nil,
                EnglishIMEEngine.canExtendToken(suffix) {
                 return true
             }
@@ -374,13 +393,13 @@ enum MixedCompositionResolver {
             return []
         }
         let characters = Array(rawBuffer)
-        guard characters.count >= 4 else { return [] }
+        guard characters.count >= 2 else { return [] }
 
         let coverageCandidates = cachedEnglishCoverageCandidates(
             in: rawBuffer,
             englishTargetID: englishTargetID
         )
-        var candidatesByStart: [Int: [RawSpanCoverage]] = [:]
+        var candidatesByStart: [Int: [EnglishMatch]] = [:]
         // 英文詞長不能以破壞相鄰中文音節為代價。只檢查已有明確聲調
         // 結束的下一音節；未完成尾端與後續英文仍維持原有候選資格。
         var boundaryValidity: [Int: Bool] = [:]
@@ -407,23 +426,63 @@ enum MixedCompositionResolver {
             boundaryValidity[end] = valid
             return valid
         }
-        for coverage in coverageCandidates where hasValidFollowingBoundary(coverage.end) {
-            candidatesByStart[coverage.start, default: []].append(coverage)
+        // 短英文只有在可信邊界上才參與混打。完整中文音節保留給注音，
+        // 除非短詞緊接另一個完整英文詞，形成連續的英文片段。
+        let wordEnds = Set(coverageCandidates.lazy.filter {
+            $0.isExact && $0.coverage.end - $0.coverage.start >= 4
+        }.map { $0.coverage.end })
+        let lexicon = SessionCtl.traditionalChineseProvider.lexicon
+        func acceptsShortWord(_ coverage: RawSpanCoverage) -> Bool {
+            let start = coverage.start
+            let end = coverage.end
+            let followsEnglish = wordEnds.contains(start)
+            guard followsEnglish || start == 0 || "3467 ".contains(characters[start - 1]) else { return false }
+            if start == 0 && end == characters.count { return false }
+            // 後方的注音韻母與聲調能補成同一個音節時，不切走音節開頭。
+            // 例如任何聲母／介音都可能碰巧符合兩個英文字母的縮寫。
+            func isChineseSyllable(_ range: Range<Int>) -> Bool {
+                guard let reading = SessionCtl.mapKeySequence(String(characters[range])) else { return false }
+                return lexicon.commonCharacterMap[reading]?.contains(where: { $0.count == 1 }) == true
+            }
+            // 也檢查「第一聲完整音節＋下一音節開頭」碰巧拼成英文的情形。
+            for onset in start..<end where onset == start || isChineseSyllable(start..<onset) {
+                let limit = min(onset + 4, characters.count)
+                guard end < limit else { continue }
+                for stop in end..<limit {
+                    guard let symbol = SessionCtl.bopomofoMap[String(characters[stop])] else { break }
+                    if SessionCtl.isToneMarkSymbol(symbol) {
+                        if isChineseSyllable(onset..<(stop + 1)) { return false }
+                        break
+                    }
+                }
+            }
+            if followsEnglish { return true }
+            if let reading = SessionCtl.mapKeySequence(String(characters[start..<end])),
+               let entries = lexicon.commonCharacterMap[reading],
+               entries.contains(where: { $0.count == 1 }) { return false }
+            return true
+        }
+        for match in coverageCandidates {
+            let coverage = match.coverage
+            guard coverage.end - coverage.start >= 4 || acceptsShortWord(coverage),
+                  hasValidFollowingBoundary(coverage.end) else { continue }
+            candidatesByStart[coverage.start, default: []].append(match)
         }
 
         // 每個位置只保存分數、覆蓋長度與下一條邊，最後回溯一次完整路徑。
         // 平手仍依序比較覆蓋長度與片段數，完全相同時保留原先選擇。
-        var scores = Array(repeating: 0, count: characters.count + 1)
-        var coveredLengths = scores
-        var counts = scores
+        var scores = Array(repeating: 0.0, count: characters.count + 1)
+        var coveredLengths = Array(repeating: 0, count: scores.count)
+        var counts = coveredLengths
         var choices: [RawSpanCoverage?] = Array(repeating: nil, count: characters.count)
         for index in characters.indices.reversed() {
             scores[index] = scores[index + 1]
             coveredLengths[index] = coveredLengths[index + 1]
             counts[index] = counts[index + 1]
-            for coverage in candidatesByStart[index] ?? [] {
+            for match in candidatesByStart[index] ?? [] {
+                let coverage = match.coverage
                 let length = coverage.end - coverage.start
-                let score = length * length + scores[coverage.end]
+                let score = match.selectionScore + scores[coverage.end]
                 let covered = length + coveredLengths[coverage.end]
                 let count = 1 + counts[coverage.end]
                 if score > scores[index]
@@ -451,7 +510,7 @@ enum MixedCompositionResolver {
     private static func cachedEnglishCoverageCandidates(
         in rawBuffer: String,
         englishTargetID: String
-    ) -> [RawSpanCoverage] {
+    ) -> [EnglishMatch] {
         if let cached = englishCoverageCandidateCache.value(for: rawBuffer) {
             return cached
         }
@@ -462,38 +521,26 @@ enum MixedCompositionResolver {
         // Exact spans remain valid when the buffer grows. A provisional span
         // is only valid at the current tail and must not be inherited by the
         // next prefix, or `veryw` can remain locked after `w...` becomes Chinese.
-        var result = previousCandidates?.filter {
-            !EnglishIMEEngine.exactSurfaceCandidates(for: $0.text).isEmpty
-        } ?? []
+        // 精確命中屬於原始鍵序，顯示名稱可能包含空格或不同拼字。
+        var result = previousCandidates?.filter(\.isExact) ?? []
         if previousCandidates != nil {
+            // 新字元只會建立以目前結尾的候選。遇到非英文字母即可停止。
             let end = characters.count
-            if end >= 4 {
-                for start in 0...(end - 4) {
-                    if let outcome = englishCoverageScanOutcome(
-                        characters: characters,
-                        start: start,
-                        end: end,
-                        englishTargetID: englishTargetID
-                    ), let coverage = outcome.coverage {
-                        result.append(coverage)
+            if end >= 2, characters[end - 1].isASCII, characters[end - 1].isLetter {
+                for start in stride(from: end - 2, through: 0, by: -1) {
+                    guard characters[start].isASCII, characters[start].isLetter else { break }
+                    if let outcome = englishCoverageScanOutcome(characters: characters, start: start,
+                        end: end, englishTargetID: englishTargetID), let match = outcome.match {
+                        result.append(match)
                     }
                 }
             }
-        } else {
-            for start in 0..<characters.count {
-                guard characters[start].isLetter, start + 4 <= characters.count else { continue }
-                for end in (start + 4)...characters.count {
-                    guard let outcome = englishCoverageScanOutcome(
-                        characters: characters,
-                        start: start,
-                        end: end,
-                        englishTargetID: englishTargetID
-                    ) else {
-                        break
-                    }
-                    if let coverage = outcome.coverage {
-                        result.append(coverage)
-                    }
+        } else if characters.count >= 2 {
+            for start in 0..<(characters.count - 1) where characters[start].isASCII && characters[start].isLetter {
+                for end in (start + 2)...characters.count {
+                    guard let outcome = englishCoverageScanOutcome(characters: characters, start: start,
+                        end: end, englishTargetID: englishTargetID) else { break }
+                    if let match = outcome.match { result.append(match) }
                     if !outcome.canContinue { break }
                 }
             }
@@ -515,15 +562,11 @@ enum MixedCompositionResolver {
             in: rawBuffer,
             englishTargetID: englishTargetID
         )
-        var seen = Set<String>()
-        var result: [(rawStart: Int, rawEnd: Int, text: String)] = []
-        for coverage in coverages {
-            guard !EnglishIMEEngine.exactSurfaceCandidates(for: coverage.text).isEmpty else { continue }
-            let key = "\(coverage.start):\(coverage.end):\(coverage.text)"
-            guard seen.insert(key).inserted else { continue }
-            result.append((coverage.start, coverage.end, coverage.text))
+        // 每個起訖位置只掃描一次，增量路徑也只追加新終點。
+        return coverages.compactMap { match in
+            let span = match.coverage
+            return match.isExact ? (span.start, span.end, span.text) : nil
         }
-        return result
     }
 
     private static func englishCoverageScanOutcome(
@@ -531,19 +574,20 @@ enum MixedCompositionResolver {
         start: Int,
         end: Int,
         englishTargetID: String
-    ) -> (coverage: RawSpanCoverage?, canContinue: Bool)? {
-        guard start >= 0, end <= characters.count, end - start >= 4 else { return nil }
+    ) -> (match: EnglishMatch?, canContinue: Bool)? {
+        guard start >= 0, end <= characters.count, end - start >= 2 else { return nil }
         let token = String(characters[start..<end])
         guard token.unicodeScalars.allSatisfy({
             $0.isASCII && CharacterSet.letters.contains($0)
         }) else {
             return nil
         }
-        let exactCandidates = EnglishIMEEngine.exactSurfaceCandidates(for: token)
-        let isStablePrefix = exactCandidates.isEmpty
+        let exact = (end - start >= 4 || EnglishIMEEngine.mixedEnglishSupportsShortToken(token))
+            ? EnglishIMEEngine.mixedEnglishEvidence(for: token) : nil
+        let isStablePrefix = exact == nil
             && end == characters.count
             && isStableWholeEnglishPrefix(token)
-        let englishText = exactCandidates.first ?? (isStablePrefix ? token : nil)
+        let englishText = exact?.surface ?? (isStablePrefix ? token : nil)
         let coverage = englishText.map { text -> RawSpanCoverage in
             let length = end - start
             return RawSpanCoverage(
@@ -555,10 +599,19 @@ enum MixedCompositionResolver {
                     + Double(length * length * 100)
             )
         }
-        let canContinue = !exactCandidates.isEmpty
+        let canContinue = exact != nil
             || isStablePrefix
-            || EnglishIMEEngine.canExtendToken(token)
-        return (coverage, canContinue)
+            || EnglishIMEEngine.canExtendMixedEnglishToken(token)
+        let match = coverage.map { span -> EnglishMatch in
+            // 匯入別名的權重也參與邊界比較，避免罕見的長一鍵名稱吞掉中文聲母。
+            let length = end - start
+            let confidence = sqrt(Double(max(1, exact?.weight ?? 600)) / 600)
+            let words = span.text.split(separator: " ")
+            let coverageLength = words.count > 1 && words.joined().lowercased() == token.lowercased()
+                ? words.reduce(0) { $0 + $1.count * $1.count } - (words.count - 1) : length * length
+            return (span, !isStablePrefix, Double(coverageLength) * min(1, confidence))
+        }
+        return (match, canContinue)
     }
 
     private static func buildFixedPrimaryCoverages(
@@ -630,24 +683,10 @@ enum MixedCompositionResolver {
                 primaryBehavior.feed(token: "<space>", state: &primaryState)
             }
             let materializedReadings = primaryState.allReadings
-            let startIndex = readings.count
+            // 中文覆蓋只決定鍵位與語言邊界。相鄰片段還原後一起分詞，
+            // 以免中途辨識出的短詞提前鎖住下一音節。
             readings.append(contentsOf: materializedReadings)
             sourceInputs.append(contentsOf: primaryState.sourceInputs)
-            if !materializedReadings.isEmpty {
-                // 只暫存局部多音節詞的自動決策，不將整個來源區段視為人工確認。
-                for segment in primaryBehavior.resolveWalk(materializedReadings) where segment.length > 1 {
-                    guard !segment.value.unicodeScalars.contains(where: { bopomofoGarbageSet.contains($0) }) else {
-                        continue
-                    }
-                    let key = CompositionSegmentKey(
-                        start: startIndex + segment.start,
-                        length: segment.length,
-                        reading: segment.reading
-                    )
-                    overrides[key] = segment.value
-                    lockedKeys.insert(key)
-                }
-            }
         }
 
         return UnifiedCompositionState(

@@ -35,7 +35,7 @@ final class IMEUIController: NSObject, CandidateControllerDelegate {
         focusedReading = nil
         selectedCandidateIndex = 0
         guard legacyCandidateControllerEnabled else { return }
-        gCurrentCandidateController?.delegate = nil
+        onMainActor { gCurrentCandidateController?.delegate = nil }
         // Diagnostics: keep legacy candidate controller from being force-hidden here
         // while tracing who dismisses the basic candidate window unexpectedly.
         // gCurrentCandidateController?.visible = false
@@ -52,18 +52,26 @@ final class IMEUIController: NSObject, CandidateControllerDelegate {
             // gCurrentCandidateController?.visible = false
             return
         }
-        if gCurrentCandidateController == nil {
-            gCurrentCandidateController = CandidateController.preferred
+        let index = UInt(self.selectedCandidateIndex)
+        onMainActor {
+            if gCurrentCandidateController == nil {
+                gCurrentCandidateController = CandidateController.preferred
+            }
             gCurrentCandidateController?.delegate = self
+            gCurrentCandidateController?.selectedCandidateIndex = index
+            if let controller = gCurrentCandidateController, let anchor {
+                controller.windowTopLeftPoint = NSPoint(x: anchor.x, y: anchor.y + 22)
+                controller.visible = true
+            }
         }
-        gCurrentCandidateController?.delegate = self
-        gCurrentCandidateController?.selectedCandidateIndex = UInt(self.selectedCandidateIndex)
-        if let controller = gCurrentCandidateController, let anchor {
-            controller.windowTopLeftPoint = NSPoint(x: anchor.x, y: anchor.y + 22)
-            controller.visible = true
+    }
+
+    /// 候選窗屬於 @MainActor；主執行緒直接執行，其他執行緒改以非同步交付，避免 main.sync 死鎖。
+    private func onMainActor(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { work() }
         } else {
-            // Diagnostics: suspend legacy force-hide path.
-            // gCurrentCandidateController?.visible = false
+            DispatchQueue.main.async { work() }
         }
     }
 

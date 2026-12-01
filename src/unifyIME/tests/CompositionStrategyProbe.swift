@@ -147,6 +147,79 @@ enum CompositionStrategyProbe {
             let state = UnifiedCompositionState(readings: readings, segmentOverrides: [key: "區"], explicitLockedKeys: [key])
             check(UnifiedCompositionEngine.predict(state).presentation.markedText == "區消", "補調：人工選字不被補詞覆蓋")
         }
+        if round == 0 || round == 7 {
+            let lexicon = SessionCtl.traditionalChineseProvider.lexicon
+            let stats = LexiconStore.loadPhraseContextStats()
+            for (readings, everyday, supplemental) in [
+                (["ㄑㄧㄥˇ", "ㄏㄨㄢˋ"], "請換", "請喚"),
+                (["ㄐㄧㄡˋ", "ㄅㄤ"], "就幫", "舊邦"),
+                (["ㄋㄧˇ", "ㄋㄧˇ"], "你你", "儗儗")
+            ] {
+                let reading = readings.joined()
+                check(stats.readingSurfaceWeights[reading]?[supplemental] == 0, "補充詞保留零權重（\(supplemental)）")
+                check(lexicon.resolveCandidates(for: reading).contains(supplemental), "完整讀音可查到補充詞（\(supplemental)）")
+                let state = UnifiedCompositionState(readings: readings)
+                check(UnifiedCompositionEngine.predict(state).presentation.markedText == everyday, "日常輸入優先（\(everyday)）")
+            }
+            check(stats.modelLogWeight(for: "請喚") == log1p(1.0) / 10, "模型保留已收錄詞的訓練特徵")
+            check(stats.readingSurfaceWeights["ㄙㄞˋㄐㄧˋ"]?["賽季"] == 4 &&
+                lexicon.phraseCandidateMap["ㄙㄞˋㄐㄧˋ"]?.filter { $0 == "賽季" }.count == 1,
+                "重複詞條僅保留一次並使用最高權重")
+            let readings = ["ㄅㄚˇ", "ㄇㄞˋ"]
+            let prediction = UnifiedCompositionEngine.predict(UnifiedCompositionState(readings: readings))
+            check(prediction.presentation.markedText == "把脈", "雙詞庫收錄的零權重常用詞仍可組字")
+            check(prediction.presentation.candidateEntries.contains { $0.text == "把賣" }, "同音補充詞仍可手動選取")
+        }
+        if round == 0 || round == 8 {
+            for raw in ["4asml", "4asml4", "6asml4"] {
+                let matches = MixedCompositionResolver.detectedEnglishCandidates(in: raw)
+                check(matches.contains { $0.rawStart == 1 && $0.rawEnd == 5 && $0.text == "ASML Holding" },
+                    "英文別名在整串與增量查詢皆保留原按鍵範圍（\(raw)）")
+            }
+            let prefix = MixedCompositionResolver.detectedEnglishCandidates(in: "4everyb")
+            let appended = MixedCompositionResolver.detectedEnglishCandidates(in: "4everyb4")
+            check(!(prefix + appended).contains { $0.text == "everyb" }, "未完成英文前綴不列為精確詞")
+        }
+        if round == 0 || round == 9 {
+            check(CandidateScoringInput.followingValue(segments: segments, at: 1) == "好", "詞內候選使用相鄰後綴")
+            check(CandidateScoringInput.followingValue(segments: segments, at: 2) == "everybody", "完整英文後詞保留拼字")
+            for (readings, expected) in [
+                (["ㄗㄞˋ", "ㄑㄩㄝˋ", "ㄖㄣˋ"], "再確認"),
+                (["ㄗㄞˋ", "ㄒㄧㄠˋ", "ㄩㄢˊ"], "在校園"),
+                (["ㄕㄣ", "ㄅㄤˇ"], "深綁"),
+                (["ㄑㄩˋ", "ㄒㄧㄠ"], "去消")
+            ] {
+                let state = UnifiedCompositionState(readings: readings)
+                check(UnifiedCompositionEngine.predict(state).presentation.markedText == expected,
+                    "同音字依上下文選取（\(expected)）")
+            }
+            let key = CompositionSegmentKey(start: 0, length: 1, reading: "ㄗㄞˋ")
+            let locked = UnifiedCompositionState(readings: ["ㄗㄞˋ", "ㄑㄩㄝˋ", "ㄖㄣˋ"],
+                segmentOverrides: [key: "在"], explicitLockedKeys: [key])
+            check(UnifiedCompositionEngine.predict(locked).presentation.markedText == "在確認",
+                "上下文排序保留已確認的同音字")
+        }
+        if round == 0 || round == 10 {
+            for (readings, expected) in [
+                (["ㄓㄨㄥ", "ㄉㄧˋ", "ㄧㄝˋ", "ㄇㄧㄢˋ"], "中的頁面"),
+                (["ㄓㄨㄥ", "ㄉㄜ˙", "ㄧㄝˋ", "ㄇㄧㄢˋ"], "中的頁面"),
+                (["ㄓㄨㄥˋ", "ㄉㄜ˙", "ㄧㄝˋ", "ㄇㄧㄢˋ"], "重的頁面"),
+                (["ㄊㄨˇ", "ㄉㄧˋ", "ㄇㄧㄢˋ", "ㄐㄧ"], "土地面積")
+            ] {
+                let value = UnifiedCompositionEngine.resolveWalk(readings).map(\.value).joined()
+                check(value == expected, "上下文助詞與完整中文詞（\(readings.joined()) → \(expected)）")
+            }
+            let provider = BopomofoChineseBehavior()
+            for input in ["", "su3", "su3cl3", "fmvul", "vu05j4", "wu0fu4"] {
+                var state = UnifiedCompositionState()
+                provider.feed(token: input, state: &state)
+                for selection in [0, 1] {
+                    state.selectedCandidateIndex = selection
+                    check(provider.previewText(state) == provider.predict(state).presentation.markedText,
+                        "混打掃描與候選視窗的組字預覽相同（\(input)，\(selection)）")
+                }
+            }
+        }
         print("策略驗證：\(passed) 通過／\(failed) 失敗")
         if failed > 0 { exit(2) }
     }

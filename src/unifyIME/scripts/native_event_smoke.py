@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """編譯隔離原生探針，驗證 IMK 事件、提交、游標與長混打；不安裝輸入法。"""
 import argparse
+import web_mixed_article_smoke as article
 import platform
 import tempfile
 import uuid
@@ -254,6 +255,18 @@ for mode in ['left', 'right', 'both']:
                               ('g3m/4fu06ulfm,4bp4', '使用前要確認')]:
             rows.append(dict(row_id=f'tone-confidence-{mode}-{paced}-{raw}', mode=mode, paced=paced,
                 keys=['raw:' + raw, 'enter'], expected=expected))
+# 同一組文章按鍵亦通過實際事件路徑。兩種節奏在 Enter 時都應提交同樣的正文。
+mixed_cases = [case for case in article.load_cases() if case['tier'] == 'exploratory']
+chinese_raw, unresolved = article.build_chinese_raw_map(mixed_cases, OUT/'UnifyIMEIsolated')
+assert not unresolved, unresolved
+for case in mixed_cases:
+    raw, _, error = article.build_case_raw(case, chinese_raw)
+    assert raw and not error, (case['case_id'], error)
+    # 文章在 Enter 後才另送標點。此處驗證客戶端在 Enter 當下收到的文字。
+    expected = case['expected'].removesuffix(case.get('punctuation', ''))
+    for paced in [False, True]:
+        rows.append(dict(row_id=f"article-{case['case_id']}-{paced}", mode='left', paced=paced,
+                         keys=['raw:' + raw, 'enter'], expected=expected))
 (OUT/'native-matrix.jsonl').write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows))
 r=subprocess.run([str(OUT/'UnifyIMEIsolated'),'audit-native'],env=env,text=True,input=(OUT/'native-matrix.jsonl').read_text(),capture_output=True,timeout=600)
 (OUT/'native-matrix-results.jsonl').write_text(r.stdout)

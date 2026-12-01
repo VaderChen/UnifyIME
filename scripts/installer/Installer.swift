@@ -30,7 +30,9 @@ enum Installation {
             throw NSError(domain: "UnifyIMEInstaller", code: 1, userInfo: [NSLocalizedDescriptionKey: "找不到安裝資源。"])
         }
         let source = resource.appendingPathComponent(appName)
-        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", source.path])
+        // 限定輸入法 identifier 與發布團隊，避免安裝其他開發者簽署的同名套件。
+        let requirement = "=identifier \"com.vader.inputmethod.UnifyIME\" and anchor apple generic and certificate leaf[subject.OU] = \"8QB2QM35YM\""
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, source.path])
         guard FileManager.default.isExecutableFile(atPath: source.appendingPathComponent("Contents/MacOS/UnifyIME").path) else {
             throw NSError(domain: "UnifyIMEInstaller", code: 2, userInfo: [NSLocalizedDescriptionKey: "安裝檔不完整，請重新下載。"])
         }

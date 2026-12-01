@@ -3,7 +3,7 @@ import Foundation
 /// 共用局部座標：候選前後各三個音節，左文最多三個已解出的片段。
 struct CandidateScoringInput {
     let units: [CandidateUnit]
-    let context: CandidateSelectionContext
+    var context: CandidateSelectionContext
 
     static func make(matches: [LexiconStore.CompositionMatch], tokens: [InputToken], start: Int,
                      length: Int, precedingValues: [String]) -> CandidateScoringInput? {
@@ -47,6 +47,13 @@ struct CandidateScoringInput {
         context.legacyModelCoordinates = LegacyModelCoordinates(tokenCount: tokens.count, spanStart: start,
             followingTokens: Array(tokens[end..<min(tokens.count, end + 6)]))
         return context
+    }
+
+    static func followingValue(segments: [ComposedSegment], at index: Int) -> String? {
+        guard let segment = segments.first(where: { $0.start + $0.length > index }),
+              index >= segment.start else { return nil }
+        if segment.start == index { return segment.value }
+        return String(segment.value.dropFirst(index - segment.start))
     }
 
     static func precedingValues(segments: [ComposedSegment], before index: Int) -> [String] {

@@ -92,7 +92,7 @@ def run(command: list[str], timeout: int = 180) -> subprocess.CompletedProcess[s
     return subprocess.run(command, text=True, capture_output=True, timeout=timeout)
 
 
-def build_chinese_raw_map(cases: list[dict[str, Any]]) -> tuple[dict[str, str], list[str]]:
+def build_chinese_raw_map(cases: list[dict[str, Any]], app: Path = APP) -> tuple[dict[str, str], list[str]]:
     phrases = list(
         dict.fromkeys(
             str(segment["text"])
@@ -107,7 +107,7 @@ def build_chinese_raw_map(cases: list[dict[str, Any]]) -> tuple[dict[str, str], 
             handle.write(phrase + "\n")
 
     try:
-        result = run([str(APP), "zh-build-raw-input-batch", str(input_path)])
+        result = run([str(app), "zh-build-raw-input-batch", str(input_path)])
     finally:
         input_path.unlink(missing_ok=True)
 
