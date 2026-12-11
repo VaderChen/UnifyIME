@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import tarfile
 
 
@@ -87,9 +88,13 @@ class ArchiveParts:
         return len(data)
 
 
-def package(reference: Path, destination: Path):
+def package(reference: Path, destination: Path, runtime: Path | None, compact: bool):
     destination.mkdir(parents=True, exist_ok=False)
-    source = {name: reference / name for name in ASSETS}
+    asset_names = [name for name in ASSETS if not (compact and name.startswith("qwen3-base/"))]
+    optional = "g2pw-v2/G2PWModel/quantization.json"
+    if (reference / optional).is_file():
+        asset_names.append(optional)
+    source = {name: reference / name for name in asset_names}
     license_file = Path(__file__).resolve().parents[1] / "src/unifyIME/CommitModel/notices.txt"
     source[license_file.name] = license_file
     files = {name: descriptor(path) for name, path in source.items()}
@@ -107,6 +112,9 @@ def package(reference: Path, destination: Path):
         parts.close()
     asset_id = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     manifest = {"schema": 1, "assetID": asset_id, "parts": parts.parts, "files": files}
+    if runtime is not None:
+        manifest["runtime"] = descriptor(runtime)
+        shutil.copy2(runtime, destination / runtime.name)
     (destination / "asset-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"{asset_id}，{len(parts.parts)} 件，{sum(part['size'] for part in parts.parts):,} 位元組")
 
@@ -115,5 +123,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path, help="已驗證模型和資料的來源目錄")
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--runtime", type=Path, help="已簽署與公證的獨立 arm64 執行環境 ZIP")
+    parser.add_argument("--compact", action="store_true", help="由 0.8B 模型共用重排及多字搜尋")
     args = parser.parse_args()
-    package(args.reference, args.destination)
+    if args.runtime is not None and args.runtime.name != "UnifyIME-CommitModel-Runtime-arm64.zip":
+        parser.error("--runtime 檔名須為 UnifyIME-CommitModel-Runtime-arm64.zip")
+    package(args.reference, args.destination, args.runtime, args.compact)

@@ -117,6 +117,7 @@ CLI 模擬器的左右鍵會先提交組字，與原生 SessionCtl 在組字內�
 
 | 紀錄 | 範圍 |
 | --- | --- |
+| [arm64 精簡封裝驗證](精簡封裝驗證_20261211.md) | 主程式分離、按需安裝與模型大小對照 |
 | [本機模型發布驗證](發布驗證_20261211_1304.md) | 1.26.1211 build 1304 的模型整合、輸入延遲及固定文章對照 |
 | [發布驗證](發布驗證_20261211.md) | 1.26.1211 build 0915 的原生事件、文章重播、簽章與封裝 |
 | [函式級最佳化](函式級效能與記憶體最佳化_20261003.md) | 838 個函式宣告盤點、候選選取、詞頻、特徵、分詞及前後契約比對 |
@@ -149,7 +150,9 @@ python3 src/unifyIME/scripts/performance_smoke.py --runs 3
 
 封裝時由 `Resources/Bopomofo.tiff` 產生 ICNS，供安裝程式與 DMG 磁碟使用。所有圖示與資源變更均在簽章前完成。完整參數與操作請參考 [部署說明](DEPLOY.md)。
 
-帶本機模型的 arm64 建置需提供 `UNIFYIME_COMMIT_MODEL_RUNTIME` 及 `UNIFYIME_COMMIT_MODEL_MANIFEST`。使用 arm64 CPython 3.12 安裝 `src/unifyIME/CommitModel/requirements.txt` 的固定版本，MLX 和 MLX Metal 選用同版的 `macosx_14_0_arm64` wheels。執行 `scripts/stage_commit_model_runtime.py` 備妥可搬移的執行環境，執行 `scripts/package_commit_model.py` 從已核對的權重及資料製作 Release 分件。建置時獨立簽署 Python 與原生函式庫，再簽署輸入法。模型及語料的授權見[隨包附帶的通知](../src/unifyIME/CommitModel/notices.txt)。
+小型 arm64 DMG 透過 `UNIFYIME_COMMIT_MODEL_MANIFEST` 帶入模型清單。建立執行環境使用 arm64 CPython 3.12 和 `src/unifyIME/CommitModel/requirements.txt` 的固定版本，MLX 和 MLX Metal 採用同版的 `macosx_14_0_arm64` wheels。用 `scripts/stage_commit_model_runtime.py` 備妥可搬移的環境，再以 `scripts/package_commit_model_runtime.sh` 簽署、公證及輸出 ZIP。用 `scripts/package_commit_model.py --runtime <ZIP>` 製作權重分件，並將 ZIP 的大小和 SHA-256 納入簽署版主程式的模型清單。
+
+以 `scripts/quantize_commit_model_pronunciation.py` 量化 g2pW 權重。其轉換環境使用 ONNX 1.21.0 及 ONNX Runtime 1.32.0。精簡排序包使用 `scripts/build_commit_model_token_index.py` 以 0.8B 模型重新產生詞片段索引，再加上 `scripts/package_commit_model.py --compact` 共用該模型。內嵌執行環境的建置仍可設定 `UNIFYIME_COMMIT_MODEL_RUNTIME`。模型及語料的授權見[隨包附帶的通知](../src/unifyIME/CommitModel/notices.txt)。
 
 ## AI 輔助評估
 

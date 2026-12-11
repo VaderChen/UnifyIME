@@ -27,7 +27,7 @@
 
 ## 安裝與啟用
 
-最新版 **1.26.1211 build 1304** 提供 Apple 晶片（arm64）的 DMG，需要 macOS 15 或更新版本。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載最新版](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1211-build-1304)
+最新版 **1.26.1211 build 1423** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 為 **9.07 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1211-build-1423/UnifyIME-1.26.1211-build-1423-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1211-build-1423)
 
 1. 開啟下載的 DMG。
 2. 雙擊帶有全一輸入法圖示的 **「安裝全一輸入法」**，程式會自動安裝並啟動輸入法。
@@ -42,9 +42,9 @@
 
 ### 啟用本機選字模型
 
-切換至全一輸入法後，從系統輸入法選單選擇 **「下載本機選字模型…」**。初次下載約 3.44 GB，安裝需約 5 GB 可用空間。輸入法會逐件驗證資料，安裝完即可從選單開關 **「使用本機選字模型」**。模型就緒後，排序與讀音校正在 Mac 上離線執行。下載期間可以繼續使用規則排序。
+在系統輸入法選單選擇 **「下載本機選字模型…」**，即可下載獨立執行環境和模型權重，首次下載合計約 **795 MB**。確認視窗會列出此裝置尚需下載的大小，下載期間仍可使用規則排序。安裝驗證後，可從選單開關 **「使用本機選字模型」**，排序與讀音校正在 Mac 上離線執行。
 
-要離線安裝，可把 Release 的四個 `UnifyIME-CommitModel-arm64.tar.gz.*` 分件放在同一目錄，再執行下列指令。模型資料保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。
+要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄，再執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1211-build-1423)
 
 ```sh
 "$HOME/Library/Input Methods/全一輸入法.app/Contents/MacOS/UnifyIME" \
@@ -171,7 +171,11 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 
 ## 最近修正與驗證
 
-### 1.26.1211 build 1304
+### 1.26.1211 build 1423
+
+精簡版將執行環境與模型權重分開提供，讀音校正模型改用 8 位元量化。以相同 30,320 字重播，整段完全一致率由 69.15% 變為 66.80%，全批耗時由 848.12 秒降至 516.55 秒。原生事件 444/444、原始按鍵 401/401、嚴格中英混打 40/40 通過。[精簡封裝驗證](doc/精簡封裝驗證_20261211.md)
+
+### 1.26.1211 build 1304 的模型驗證紀錄
 
 - arm64 正式版可啟用本機注音候選重排與讀音字形校正。只有送出時會採用模型候選，標點、人工確認的詞和中英混打的編輯流程照原規則處理。
 - 模型在背景預載，停頓時準備目前子句。手動按 Enter 額外等待最多 160 毫秒，逾時沿用現在的組字。字詞輸入、選字及切換 App 不需等候模型。

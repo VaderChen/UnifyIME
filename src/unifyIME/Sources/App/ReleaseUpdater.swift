@@ -147,7 +147,7 @@ enum ReleaseUpdater {
             try prepareDownloaded(download, update: update, expected: expected)
         }.value
     }
-    private static func run(_ executable: String, _ arguments: [String]) throws -> Data {
+    static func run(_ executable: String, _ arguments: [String]) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -162,20 +162,23 @@ enum ReleaseUpdater {
     }
     /// 正式發布使用的 Developer ID 團隊；只接受同一團隊簽署的更新。
     static let teamIdentifier = "8QB2QM35YM"
-    private static func verifyApp(_ app: URL, identifier: String) throws {
+    static func verifyApp(_ app: URL, identifier: String) throws {
         let requirement = "=identifier \"\(identifier)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
         _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, app.path])
         _ = try run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path])
     }
-    private static func prepareDownloaded(_ download: URL, update: Update, expected: String) throws -> URL {
-        let fm = FileManager.default
-        let size = try fm.attributesOfItem(atPath: download.path)[.size] as? NSNumber
-        guard size?.int64Value == update.asset.size else { throw failure("下載檔案不完整，請重新嘗試。") }
+    static func verifyFile(_ download: URL, size expectedSize: Int64, sha256 expected: String) throws {
+        let size = try FileManager.default.attributesOfItem(atPath: download.path)[.size] as? NSNumber
+        guard size?.int64Value == expectedSize else { throw failure("下載檔案不完整，請重新嘗試。") }
         let handle = try FileHandle(forReadingFrom: download)
         defer { try? handle.close() }
         var hash = SHA256()
         while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
         guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected else { throw failure("更新檔 SHA-256 不符，已停止安裝。") }
+    }
+    private static func prepareDownloaded(_ download: URL, update: Update, expected: String) throws -> URL {
+        let fm = FileManager.default
+        try verifyFile(download, size: update.asset.size, sha256: expected)
         let stage = fm.temporaryDirectory.appendingPathComponent("unifyime-update-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
         var handedOff = false

@@ -49,6 +49,7 @@ final class CommitModel {
     private struct AssetManifest: Decodable {
         let assetID: String
         let parts: [Part]
+        let runtime: CommitModelRuntime?
         struct Part: Decodable { let size: Int64 }
     }
 
@@ -65,10 +66,15 @@ final class CommitModel {
     }
 
     private static var modelDirectory: URL? { Bundle.main.resourceURL?.appendingPathComponent("CommitModel") }
-    private static var runtimePython: URL {
+    private static var bundledPython: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/CommitModel/runtime/bin/python3.12")
     }
     private static var dataDir: URL { fastChIMEDataDir.appendingPathComponent("CommitModel", isDirectory: true) }
+
+    private static func runtimePython(for manifest: AssetManifest, at root: URL) -> URL? {
+        if FileManager.default.isExecutableFile(atPath: bundledPython.path) { return bundledPython }
+        return manifest.runtime?.python(in: root)
+    }
     private static var manifest: AssetManifest? {
         guard let location = modelDirectory?.appendingPathComponent("asset-manifest.json"),
               let data = try? Data(contentsOf: location),
@@ -80,13 +86,17 @@ final class CommitModel {
     }
 
     static var downloadSize: Int64? {
-        guard FileManager.default.isExecutableFile(atPath: runtimePython.path) else { return nil }
-        return manifest?.parts.reduce(0) { $0 + $1.size }
+        guard let manifest else { return nil }
+        let modelSize = committedAssets(for: manifest, at: dataDir) == nil
+            ? manifest.parts.reduce(0) { $0 + $1.size } : 0
+        if runtimePython(for: manifest, at: dataDir) != nil { return modelSize }
+        guard let runtime = manifest.runtime, runtime.isValid else { return nil }
+        return modelSize + runtime.size
     }
 
     static var hasAssets: Bool {
         guard let manifest else { return false }
-        return committedAssets(for: manifest, at: dataDir) != nil
+        return committedAssets(for: manifest, at: dataDir) != nil && runtimePython(for: manifest, at: dataDir) != nil
     }
 
     static var isEnabled: Bool { !imeDefaults.bool(forKey: disabledPreference) }
@@ -110,41 +120,51 @@ final class CommitModel {
         guard env["UNIFYIME_DISABLE_COMMIT_MODEL"] != "1", isReplay || isEnabled,
               let resources = Bundle.main.resourceURL, let model = modelDirectory else { return nil }
         let worker = model.appendingPathComponent("worker/worker.py")
-        guard fm.isExecutableFile(atPath: runtimePython.path), fm.fileExists(atPath: worker.path),
-              let manifest else { return nil }
+        guard fm.fileExists(atPath: worker.path), let manifest else { return nil }
         let modelRoot = isReplay
             ? env["UNIFYIME_COMMIT_MODEL_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             : nil
         let root = modelRoot ?? dataDir
-        guard let assets = committedAssets(for: manifest, at: root) else { return nil }
-        return CommitModel(python: runtimePython, worker: worker, resources: resources, assets: assets)
+        guard let assets = committedAssets(for: manifest, at: root),
+              let python = runtimePython(for: manifest, at: root) else { return nil }
+        return CommitModel(python: python, worker: worker, resources: resources, assets: assets)
         #else
         return nil
         #endif
     }
 
     static func installAssets(from directory: String?) -> Int32 {
-        guard let model = modelDirectory, FileManager.default.isExecutableFile(atPath: runtimePython.path),
-              let build = Bundle.main.object(forInfoDictionaryKey: "UnifyIMEBuildVersion") as? String else {
+        guard let model = modelDirectory, let manifest,
+              let build = Bundle.main.object(forInfoDictionaryKey: "UnifyIMEBuildVersion") as? String,
+              let version = ReleaseUpdater.Version(build) else {
             fputs("此安裝版未附 arm64 模型環境。\n", stderr)
             return 2
         }
-        let tag = "v" + build.replacingOccurrences(of: " build ", with: "-build-")
+        let tag = "v" + version.display.replacingOccurrences(of: " build ", with: "-build-")
+        let releaseURL = URL(string: "https://github.com/VaderChen/UnifyIME/releases/download/\(tag)/")!
         let source = directory.map { ["--from-directory", $0] }
-            ?? ["--release-url", "https://github.com/VaderChen/UnifyIME/releases/download/\(tag)/"]
+            ?? ["--release-url", releaseURL.absoluteString]
         let process = Process()
-        process.executableURL = runtimePython
         process.arguments = [
             "-I", "-B", "-u", model.appendingPathComponent("worker/install_assets.py").path,
             "--manifest", model.appendingPathComponent("asset-manifest.json").path,
             "--destination", dataDir.path
         ] + source
         do {
+            if let python = runtimePython(for: manifest, at: dataDir) {
+                process.executableURL = python
+            } else if let runtime = manifest.runtime {
+                process.executableURL = try runtime.install(in: dataDir, from: directory.map {
+                    URL(fileURLWithPath: $0, isDirectory: true)
+                }, releaseURL: releaseURL)
+            } else {
+                throw ReleaseUpdater.failure("安裝清單缺少模型執行環境。")
+            }
             try process.run()
             process.waitUntilExit()
             return process.terminationStatus
         } catch {
-            fputs("無法啟動模型安裝程式。\n", stderr)
+            fputs("無法啟動模型安裝程式：\(error.localizedDescription)\n", stderr)
             return 2
         }
     }

@@ -30,7 +30,11 @@ class CommitRanker:
         self.lattice = LatticePaths(context, dictionary, 1.15, width=16)
         self.extra = LatticePaths(context, dictionary, 1.15, width=8)
         self.light, self.light_tokenizer = self.load(assets / 'qwen35-tw-ime-08-mlx')
-        self.large, self.large_tokenizer = self.load(assets / 'qwen3-base')
+        strong_model = assets / 'qwen3-base'
+        if strong_model.is_dir():
+            self.large, self.large_tokenizer = self.load(strong_model)
+        else:
+            self.large, self.large_tokenizer = self.light, self.light_tokenizer
         self.boundary = BoundaryCausal(self.light, self.light_tokenizer, PROMPT)
         self.beam = PhraseBeam(CachedCausal(self.large, self.large_tokenizer, PROMPT),
                                dictionary, assets / 'qwen3-phonetic-phrase-tokens', 6)

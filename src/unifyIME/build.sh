@@ -174,25 +174,31 @@ copy_tree_if_exists "$ROOT/Resources/Models" "$RES_DIR/Models"
 COMMIT_MODEL_RUNTIME="${UNIFYIME_COMMIT_MODEL_RUNTIME:-}"
 COMMIT_MODEL_MANIFEST="${UNIFYIME_COMMIT_MODEL_MANIFEST:-}"
 if [[ -n "$COMMIT_MODEL_RUNTIME$COMMIT_MODEL_MANIFEST" ]]; then
-  if [[ "$HOST_ARCH" != arm64 || ! -x "$COMMIT_MODEL_RUNTIME/bin/python3.12" || ! -f "$COMMIT_MODEL_MANIFEST" ]]; then
-    print -u2 'arm64 模型版需同時提供完整的執行環境及模型清單。'
+  if [[ "$HOST_ARCH" != arm64 || ! -f "$COMMIT_MODEL_MANIFEST" ]]; then
+    print -u2 'arm64 模型版需提供模型清單。'
     exit 2
   fi
   MODEL_DIR="$RES_DIR/CommitModel"
   MODEL_RUNTIME_DIR="$MODEL_DIR/runtime"
   mkdir -p "$MODEL_DIR"
   ditto "$ROOT/CommitModel/worker" "$MODEL_DIR/worker"
-  ditto "$COMMIT_MODEL_RUNTIME" "$MODEL_RUNTIME_DIR"
   cp "$COMMIT_MODEL_MANIFEST" "$MODEL_DIR/asset-manifest.json"
   cp "$ROOT/CommitModel/notices.txt" "$MODEL_DIR/notices.txt"
-  if [[ "$SKIP_SIGN" != 1 ]]; then
-    while IFS= read -r -d '' native_file; do
-      if [[ "$SIGN_IDENTITY" == "-" ]]; then
-        codesign --force --sign - "$native_file"
-      else
-        codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$native_file"
-      fi
-    done < <(find "$MODEL_RUNTIME_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name python3.12 \) -print0)
+  if [[ -n "$COMMIT_MODEL_RUNTIME" ]]; then
+    [[ -x "$COMMIT_MODEL_RUNTIME/bin/python3.12" ]] || { print -u2 '模型執行環境不完整。'; exit 2; }
+    ditto "$COMMIT_MODEL_RUNTIME" "$MODEL_RUNTIME_DIR"
+    if [[ "$SKIP_SIGN" != 1 ]]; then
+      while IFS= read -r -d '' native_file; do
+        if [[ "$SIGN_IDENTITY" == "-" ]]; then
+          codesign --force --sign - "$native_file"
+        else
+          codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$native_file"
+        fi
+      done < <(find "$MODEL_RUNTIME_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name python3.12 \) -print0)
+    fi
+  elif ! /usr/bin/plutil -extract runtime.sha256 raw -o - "$MODEL_DIR/asset-manifest.json" >/dev/null 2>&1; then
+    print -u2 '模型清單須包含獨立執行環境的摘要。'
+    exit 2
   fi
 fi
 remove_appledouble_files "$APP_DIR"

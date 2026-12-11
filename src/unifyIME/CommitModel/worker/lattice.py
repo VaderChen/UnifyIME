@@ -197,6 +197,13 @@ class NativeSpellingProtection:
                 return native
             return selected
 
+        if not selected_spans:
+            for (start, end), weight in native_spans.items():
+                if (end - start <= 4 and weight >= 256
+                        and 3 * self.count(native[start:end]) >= max(96, 4 * (self.count(selected[start:end]) + 1))):
+                    return native
+            return selected
+
         # 缺少相鄰字串證據時，先要求同讀音詞形在通用語料中具相近的支持，再用繁中使用量判斷。
         longest_selected = max((end - start for start, end in selected_spans), default=0)
         for start, end in native_spans.keys() & selected_spans.keys():
