@@ -1,21 +1,20 @@
 import AppKit
 import Foundation
 
-private var installingCommitModel = false
-
 extension SessionCtl {
     override func menu() -> NSMenu! {
         let menu = NSMenu(title: "全一輸入法 Menu")
         menu.addItem(makeMenuItem("偏好設定", action: #selector(handlePreferencesMenu(_:))))
         if CommitModel.downloadSize != nil {
-            if installingCommitModel {
-                menu.addItem(UnifyIMEMenu.disabledItem("正在下載本機模型…"))
+            if let progress = CommitModelInstallPanel.shared.progressMenuTitle {
+                menu.addItem(makeMenuItem(progress, action: #selector(showModelInstallProgress(_:))))
             } else if CommitModel.hasAssets {
-                let model = makeMenuItem("使用本機選字模型", action: #selector(toggleCommitModel(_:)))
+                let model = makeMenuItem("使用本機 AI 輔助選字", action: #selector(toggleCommitModel(_:)))
                 model.state = CommitModel.isEnabled ? .on : .off
                 menu.addItem(model)
             } else {
                 menu.addItem(makeMenuItem("下載本機選字模型…", action: #selector(downloadCommitModel(_:))))
+                menu.addItem(makeMenuItem("從本機檔案安裝模型…", action: #selector(installModelFromDirectory(_:))))
             }
         }
         return menu
@@ -33,27 +32,31 @@ extension SessionCtl {
     }
 
     @objc private func downloadCommitModel(_ sender: Any?) {
-        guard !installingCommitModel, let size = CommitModel.downloadSize else { return }
+        guard CommitModelInstallPanel.shared.progressMenuTitle == nil,
+              let size = CommitModel.downloadSize else { return }
         let alert = NSAlert()
         alert.messageText = "下載本機選字模型"
         alert.informativeText = "將從 GitHub 下載 \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))。安裝後，排序與讀音校正會在你的 Mac 上執行。"
         alert.addButton(withTitle: "下載並安裝")
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        installingCommitModel = true
-        DispatchQueue.global(qos: .utility).async {
-            let status = CommitModel.installAssets(from: nil)
-            DispatchQueue.main.async {
-                installingCommitModel = false
-                if status == 0 { CommitModel.setEnabled(true) }
-                let result = NSAlert()
-                result.messageText = status == 0 ? "本機選字模型已安裝" : "本機選字模型安裝失敗"
-                result.informativeText = status == 0
-                    ? "模型會在背景載入，可從輸入法選單開關。"
-                    : "請檢查網路與磁碟空間，再從輸入法選單重試。"
-                result.addButton(withTitle: "好")
-                result.runModal()
-            }
+        CommitModelInstallPanel.shared.begin(from: nil)
+    }
+
+    @objc private func showModelInstallProgress(_ sender: Any?) {
+        CommitModelInstallPanel.shared.show()
+    }
+
+    @objc private func installModelFromDirectory(_ sender: Any?) {
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.canCreateDirectories = false
+        picker.prompt = "安裝"
+        picker.message = "選擇存放同版執行環境和模型權重檔案的目錄。"
+        picker.begin { result in
+            guard result == .OK, let directory = picker.url else { return }
+            CommitModelInstallPanel.shared.begin(from: directory.path)
         }
     }
 

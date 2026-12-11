@@ -50,6 +50,7 @@ final class CommitModel {
         let assetID: String
         let parts: [Part]
         let runtime: CommitModelRuntime?
+        let releaseTag: String?
         struct Part: Decodable { let size: Int64 }
     }
 
@@ -134,13 +135,32 @@ final class CommitModel {
     }
 
     static func installAssets(from directory: String?) -> Int32 {
+        do {
+            try installAssets(from: directory, job: CommitModelInstallJob { _ in }, interactive: false)
+            return 0
+        } catch {
+            fputs("本機模型安裝失敗：\(error.localizedDescription)\n", stderr)
+            return 2
+        }
+    }
+
+    static func installAssets(from directory: String?, job: CommitModelInstallJob,
+                              interactive: Bool = true) throws {
         guard let model = modelDirectory, let manifest,
               let build = Bundle.main.object(forInfoDictionaryKey: "UnifyIMEBuildVersion") as? String,
               let version = ReleaseUpdater.Version(build) else {
-            fputs("此安裝版未附 arm64 模型環境。\n", stderr)
-            return 2
+            throw ReleaseUpdater.failure("此安裝版未附 arm64 模型環境。")
         }
-        let tag = "v" + version.display.replacingOccurrences(of: " build ", with: "-build-")
+        let tag: String
+        if let sourceTag = manifest.releaseTag {
+            guard sourceTag.range(of: #"^v1\.[0-9]{2}\.[0-9]{4}-build-[0-9]{4}$"#,
+                                  options: .regularExpression) != nil else {
+                throw ReleaseUpdater.failure("模型清單的下載版本無效。")
+            }
+            tag = sourceTag
+        } else {
+            tag = "v" + version.display.replacingOccurrences(of: " build ", with: "-build-")
+        }
         let releaseURL = URL(string: "https://github.com/VaderChen/UnifyIME/releases/download/\(tag)/")!
         let source = directory.map { ["--from-directory", $0] }
             ?? ["--release-url", releaseURL.absoluteString]
@@ -149,23 +169,28 @@ final class CommitModel {
             "-I", "-B", "-u", model.appendingPathComponent("worker/install_assets.py").path,
             "--manifest", model.appendingPathComponent("asset-manifest.json").path,
             "--destination", dataDir.path
-        ] + source
-        do {
-            if let python = runtimePython(for: manifest, at: dataDir) {
-                process.executableURL = python
-            } else if let runtime = manifest.runtime {
-                process.executableURL = try runtime.install(in: dataDir, from: directory.map {
-                    URL(fileURLWithPath: $0, isDirectory: true)
-                }, releaseURL: releaseURL)
-            } else {
-                throw ReleaseUpdater.failure("安裝清單缺少模型執行環境。")
-            }
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus
-        } catch {
-            fputs("無法啟動模型安裝程式：\(error.localizedDescription)\n", stderr)
-            return 2
+        ] + source + (interactive ? ["--progress"] : [])
+        if let python = runtimePython(for: manifest, at: dataDir) {
+            process.executableURL = python
+        } else if let runtime = manifest.runtime {
+            process.executableURL = try runtime.install(in: dataDir, from: directory.map {
+                URL(fileURLWithPath: $0, isDirectory: true)
+            }, releaseURL: releaseURL, job: job)
+        } else {
+            throw ReleaseUpdater.failure("安裝清單缺少模型執行環境。")
+        }
+        job.report(.status(directory == nil ? "正在連線下載模型權重…" : "正在讀取本機模型權重…"))
+        let pipe = interactive ? Pipe() : nil
+        if let pipe {
+            process.standardOutput = pipe
+            process.standardError = pipe
+        }
+        var detail: String?
+        let status = try job.run(process) {
+            if let pipe { detail = job.readProgress(from: pipe.fileHandleForReading) }
+        }
+        guard status == 0 else {
+            throw ReleaseUpdater.failure(detail ?? "本機模型安裝失敗（狀態碼 \(status)）。")
         }
     }
 

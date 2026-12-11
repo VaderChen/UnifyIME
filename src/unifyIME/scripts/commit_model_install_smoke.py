@@ -8,6 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "CommitModel/worker"))
 from install_assets import install
@@ -79,6 +80,39 @@ class AssetInstallSmoke(unittest.TestCase):
         with self.assertRaises(ValueError):
             install(self.manifest, self.output, self.source)
         self.assertFalse(result.exists())
+
+    def test_download_reports_received_bytes_and_verification(self):
+        result = self.create_archive()
+        updates = []
+        release = "https://example.test/releases/download/"
+
+        def open_part(request, timeout):
+            self.assertEqual(timeout, 60)
+            return io.BytesIO((self.source / request.full_url.rsplit("/", 1)[-1]).read_bytes())
+
+        with patch("install_assets.urlopen", side_effect=open_part):
+            self.assertEqual(install(self.manifest, self.output, release_url=release,
+                                     report=lambda *update: updates.append(update)), result)
+        transfers = [update[1:] for update in updates if update[0] == "download"]
+        self.assertTrue(any(0 < received < total for received, total in transfers))
+        self.assertEqual(transfers[-1][0], transfers[-1][1])
+        self.assertEqual(updates[-1], ("verify",))
+
+    def test_cancelled_download_clears_partial_installation(self):
+        result = self.create_archive()
+
+        def open_part(request, timeout):
+            return io.BytesIO((self.source / request.full_url.rsplit("/", 1)[-1]).read_bytes())
+
+        def cancel(stage, received=0, _total=0):
+            if stage == "download" and received:
+                raise KeyboardInterrupt
+
+        with patch("install_assets.urlopen", side_effect=open_part):
+            with self.assertRaises(KeyboardInterrupt):
+                install(self.manifest, self.output, release_url="https://example.test/", report=cancel)
+        self.assertFalse(result.exists())
+        self.assertEqual(list(self.output.glob(".stage-*")), [])
 
 
 if __name__ == "__main__":
