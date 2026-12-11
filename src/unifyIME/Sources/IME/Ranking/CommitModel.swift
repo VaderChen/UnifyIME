@@ -1,0 +1,348 @@
+import Darwin
+import Foundation
+
+struct CommitModelRequest: Encodable, Equatable {
+    let left: String
+    let readings: [String]
+    let baseline: String
+    private let clauses: [Range<Int>]
+
+    private enum CodingKeys: String, CodingKey { case left, readings, baseline, clauses }
+
+    static func permitsLocks(_ locked: Set<CompositionSegmentKey>) -> Bool {
+        locked.allSatisfy { $0.length == 1 && !SymbolCandidates.values(for: $0.reading).isEmpty }
+    }
+
+    init?(baseline: String, state: UnifiedCompositionState, left: String) {
+        let readings = state.allReadings
+        guard state.currentReading.isEmpty, Self.permitsLocks(state.explicitLockedKeys),
+              state.selectedCandidateIndex == 0, (3...96).contains(readings.count),
+              baseline.count == readings.count else {
+            return nil
+        }
+        var clauses: [Range<Int>] = []
+        var start = 0
+        for (index, value) in baseline.enumerated() where !value.unicodeScalars.allSatisfy(HanCharacter.contains) {
+            guard SymbolCandidates.values(for: readings[index]).contains(String(value)) else { return nil }
+            if index - start >= 3 { clauses.append(start..<index) }
+            start = index + 1
+        }
+        if readings.count - start >= 3 { clauses.append(start..<readings.count) }
+        guard !clauses.isEmpty else { return nil }
+        self.left = String(left.suffix(64))
+        self.readings = readings
+        self.baseline = baseline
+        self.clauses = clauses
+    }
+
+    func accepts(_ output: String) -> Bool {
+        guard output.count == readings.count else { return false }
+        return zip(output, baseline).enumerated().allSatisfy { index, pair in
+            if pair.0 == pair.1 { return true }
+            return clauses.contains(where: { $0.contains(index) }) && pair.0.unicodeScalars.allSatisfy(HanCharacter.contains)
+        }
+    }
+}
+
+/// 同一程序只保留一個模型工作程序。IPC、模型啟動和推論一律離開 IMK 事件執行緒。
+final class CommitModel {
+    private struct AssetManifest: Decodable {
+        let assetID: String
+        let parts: [Part]
+        struct Part: Decodable { let size: Int64 }
+    }
+
+    private static let disabledPreference = "UnifyIME.CommitModelDisabled"
+    private static let installationLock = NSLock()
+    private static var installed = make()
+    static var shared: CommitModel? { installationLock.withLock { installed } }
+    static let isReplay = CommandLine.arguments.dropFirst().first == "zh-ime-action-batch-replay"
+
+    static func refreshInstallation() {
+        installationLock.withLock {
+            if installed == nil { installed = make() }
+        }
+    }
+
+    private static var modelDirectory: URL? { Bundle.main.resourceURL?.appendingPathComponent("CommitModel") }
+    private static var runtimePython: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/CommitModel/runtime/bin/python3.12")
+    }
+    private static var dataDir: URL { fastChIMEDataDir.appendingPathComponent("CommitModel", isDirectory: true) }
+    private static var manifest: AssetManifest? {
+        guard let location = modelDirectory?.appendingPathComponent("asset-manifest.json"),
+              let data = try? Data(contentsOf: location),
+              let manifest = try? JSONDecoder().decode(AssetManifest.self, from: data),
+              manifest.assetID.count == 64, manifest.assetID.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            return nil
+        }
+        return manifest
+    }
+
+    static var downloadSize: Int64? {
+        guard FileManager.default.isExecutableFile(atPath: runtimePython.path) else { return nil }
+        return manifest?.parts.reduce(0) { $0 + $1.size }
+    }
+
+    static var hasAssets: Bool {
+        guard let manifest else { return false }
+        return committedAssets(for: manifest, at: dataDir) != nil
+    }
+
+    static var isEnabled: Bool { !imeDefaults.bool(forKey: disabledPreference) }
+
+    static func setEnabled(_ enabled: Bool) {
+        imeDefaults.set(!enabled, forKey: disabledPreference)
+        installationLock.withLock { installed = make() }
+        if enabled { shared?.warmUp() }
+    }
+
+    private static func committedAssets(for manifest: AssetManifest, at root: URL) -> URL? {
+        let assets = root.appendingPathComponent(manifest.assetID, isDirectory: true)
+        let marker = assets.appendingPathComponent(".verified")
+        return (try? String(contentsOf: marker, encoding: .utf8)) == manifest.assetID ? assets : nil
+    }
+
+    private static func make() -> CommitModel? {
+        #if arch(arm64)
+        let env = ProcessInfo.processInfo.environment
+        let fm = FileManager.default
+        guard env["UNIFYIME_DISABLE_COMMIT_MODEL"] != "1", isReplay || isEnabled,
+              let resources = Bundle.main.resourceURL, let model = modelDirectory else { return nil }
+        let worker = model.appendingPathComponent("worker/worker.py")
+        guard fm.isExecutableFile(atPath: runtimePython.path), fm.fileExists(atPath: worker.path),
+              let manifest else { return nil }
+        let modelRoot = isReplay
+            ? env["UNIFYIME_COMMIT_MODEL_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            : nil
+        let root = modelRoot ?? dataDir
+        guard let assets = committedAssets(for: manifest, at: root) else { return nil }
+        return CommitModel(python: runtimePython, worker: worker, resources: resources, assets: assets)
+        #else
+        return nil
+        #endif
+    }
+
+    static func installAssets(from directory: String?) -> Int32 {
+        guard let model = modelDirectory, FileManager.default.isExecutableFile(atPath: runtimePython.path),
+              let build = Bundle.main.object(forInfoDictionaryKey: "UnifyIMEBuildVersion") as? String else {
+            fputs("此安裝版未附 arm64 模型環境。\n", stderr)
+            return 2
+        }
+        let tag = "v" + build.replacingOccurrences(of: " build ", with: "-build-")
+        let source = directory.map { ["--from-directory", $0] }
+            ?? ["--release-url", "https://github.com/VaderChen/UnifyIME/releases/download/\(tag)/"]
+        let process = Process()
+        process.executableURL = runtimePython
+        process.arguments = [
+            "-I", "-B", "-u", model.appendingPathComponent("worker/install_assets.py").path,
+            "--manifest", model.appendingPathComponent("asset-manifest.json").path,
+            "--destination", dataDir.path
+        ] + source
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        } catch {
+            fputs("無法啟動模型安裝程式。\n", stderr)
+            return 2
+        }
+    }
+
+    final class Ticket {
+        let request: CommitModelRequest
+        private let done = DispatchGroup()
+        private let lock = NSLock()
+        private var result: String?
+        private var cancelled = false
+
+        init(_ request: CommitModelRequest) {
+            self.request = request
+            done.enter()
+        }
+
+        func cancel() { lock.withLock { cancelled = true } }
+        var isCancelled: Bool { lock.withLock { cancelled } }
+
+        func finish(_ text: String?) {
+            lock.withLock { result = cancelled ? nil : text }
+            done.leave()
+        }
+
+        func answer(until limit: DispatchTime) -> String? {
+            guard done.wait(timeout: limit) == .success else { return nil }
+            return lock.withLock { cancelled ? nil : result }
+        }
+    }
+
+    private let python: URL
+    private let workerScript: URL
+    private let resources: URL
+    private let assets: URL
+    private let queue = DispatchQueue(label: "com.vader.unifyime.commit-model", qos: .userInitiated)
+    private let readinessLock = NSLock()
+    private var isReady = false
+    // 以下狀態由模型佇列獨占。
+    private var worker: Worker?
+    private var retryAfter = DispatchTime.now()
+
+    private init(python: URL, worker: URL, resources: URL, assets: URL) {
+        self.python = python
+        self.workerScript = worker
+        self.resources = resources
+        self.assets = assets
+    }
+
+    func warmUp() {
+        queue.async { _ = self.runningWorker() }
+    }
+
+    func submit(_ request: CommitModelRequest) -> Ticket {
+        let ticket = Ticket(request)
+        queue.async {
+            guard !ticket.isCancelled, let worker = self.runningWorker(), !ticket.isCancelled else {
+                ticket.finish(nil)
+                return
+            }
+            do {
+                let reply = try worker.predict(request)
+                ticket.finish(reply)
+            } catch {
+                self.discardWorker()
+                ticket.finish(nil)
+            }
+        }
+        return ticket
+    }
+
+    func interactiveAnswer(_ query: CommitModelRequest, prepared: Ticket?, mayWait: Bool) -> String {
+        let request = prepared?.request == query ? prepared : nil
+        guard mayWait else { return request?.answer(until: .now()) ?? query.baseline }
+        guard readinessLock.withLock({ isReady }) else {
+            warmUp()
+            return query.baseline
+        }
+        let ticket = request ?? submit(query)
+        let answer = ticket.answer(until: .now() + .milliseconds(160))
+        ticket.cancel()
+        return answer ?? query.baseline
+    }
+
+    func replayAnswer(_ request: CommitModelRequest) -> String {
+        let ticket = submit(request)
+        let text = ticket.answer(until: .now() + .seconds(90))
+        ticket.cancel()
+        return text ?? request.baseline
+    }
+
+    static func finishReplay() {
+        guard isReplay, let model = shared else { return }
+        model.queue.sync {
+            model.worker?.closeInput()
+            model.worker?.waitForExit()
+            model.discardWorker()
+        }
+    }
+
+    private func runningWorker() -> Worker? {
+        if let worker, worker.isRunning { return worker }
+        guard DispatchTime.now() >= retryAfter else { return nil }
+        do {
+            let started = try Worker(python: python, script: workerScript, assets: assets, resources: resources)
+            worker = started
+            readinessLock.withLock { isReady = true }
+            return started
+        } catch {
+            discardWorker()
+            return nil
+        }
+    }
+
+    private func discardWorker() {
+        worker = nil
+        retryAfter = .now() + .seconds(10)
+        readinessLock.withLock { isReady = false }
+    }
+
+    private final class Worker {
+        private struct Reply: Decodable { let text: String? }
+
+        private let process = Process()
+        private let request: FileHandle
+        private let reply: FileHandle
+        private var buffer = Data()
+
+        var isRunning: Bool { process.isRunning }
+
+        init(python: URL, script: URL, assets: URL, resources: URL) throws {
+            let input = Pipe()
+            let output = Pipe()
+            request = input.fileHandleForWriting
+            reply = output.fileHandleForReading
+            _ = fcntl(request.fileDescriptor, F_SETNOSIGPIPE, 1)
+            process.executableURL = python
+            process.arguments = [
+                "-I", "-B", "-u", "-c",
+                "import runpy, sys; path = sys.argv.pop(1); sys.path.insert(0, path.rsplit('/', 1)[0]); runpy.run_path(path, run_name='__main__')",
+                script.path, "--assets", assets.path, "--resources", resources.path
+            ] + (CommitModel.isReplay ? ["--profile"] : [])
+            process.environment = [
+                "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "HF_HUB_OFFLINE": "1",
+                "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
+                "TOKENIZERS_PARALLELISM": "false"
+            ]
+            process.standardInput = input
+            process.standardOutput = output
+            process.standardError = CommitModel.isReplay ? FileHandle.standardError : FileHandle.nullDevice
+            try process.run()
+            guard let line = readLine(milliseconds: 60_000),
+                  (try? JSONDecoder().decode([String: Bool].self, from: line))?["ready"] == true else {
+                if process.isRunning { process.terminate() }
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+
+        deinit {
+            closeInput()
+            if process.isRunning { process.terminate() }
+        }
+
+        func closeInput() { try? request.close() }
+        func waitForExit() { process.waitUntilExit() }
+
+        func predict(_ query: CommitModelRequest) throws -> String? {
+            var data = try JSONEncoder().encode(query)
+            data.append(10)
+            try request.write(contentsOf: data)
+            guard let line = readLine(milliseconds: 2200) else { throw CocoaError(.fileReadUnknown) }
+            let output = try JSONDecoder().decode(Reply.self, from: line).text
+            guard let output, query.accepts(output) else { return nil }
+            return output
+        }
+
+        private func readLine(milliseconds: Int) -> Data? {
+            let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(milliseconds) * 1_000_000
+            while buffer.count < 4096 {
+                if let end = buffer.firstIndex(of: 10) {
+                    let line = Data(buffer[..<end])
+                    buffer.removeSubrange(...end)
+                    return line
+                }
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard deadline > now else { return nil }
+                var descriptor = pollfd(fd: reply.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                let timeout = Int32((deadline - now + 999_999) / 1_000_000)
+                let ready = Darwin.poll(&descriptor, 1, timeout)
+                if ready < 0 && errno == EINTR { continue }
+                guard ready > 0 else { return nil }
+                var bytes = [UInt8](repeating: 0, count: 4096 - buffer.count)
+                let count = bytes.withUnsafeMutableBytes {
+                    Darwin.read(reply.fileDescriptor, $0.baseAddress, $0.count)
+                }
+                guard count > 0 else { return nil }
+                buffer.append(contentsOf: bytes.prefix(count))
+            }
+            return nil
+        }
+    }
+}

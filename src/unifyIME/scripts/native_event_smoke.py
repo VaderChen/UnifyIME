@@ -14,7 +14,16 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--output-dir", type=Path)
 parser.add_argument("--strategy-only", action="store_true", help="只執行隔離策略驗證")
 parser.add_argument("--release", action="store_true", help="使用正式版 Swift 最佳化驗證原生事件")
+parser.add_argument("--model-app", type=Path, help="用指定正式 app 的本機模型執行環境追加原生提交驗證")
+parser.add_argument("--model-assets", type=Path, help="包含已驗證模型資料的根目錄")
 options = parser.parse_args()
+if bool(options.model_app) != bool(options.model_assets):
+    parser.error("--model-app 與 --model-assets 須同時指定")
+if options.model_app:
+    manifest_file = options.model_app / "Contents/Resources/CommitModel/asset-manifest.json"
+    identity = json.loads(manifest_file.read_text())["assetID"]
+    if (options.model_assets / identity / ".verified").read_text() != identity:
+        parser.error("找不到正式 app 對應的已驗證模型")
 artifact_root = ROOT / "artifacts" / "native-event-smoke"
 artifact_root.mkdir(parents=True, exist_ok=True)
 OUT = (options.output_dir or Path(tempfile.mkdtemp(prefix="run-", dir=artifact_root))).resolve()
@@ -23,6 +32,10 @@ suite = "local.unifyime.native-smoke." + uuid.uuid4().hex
 SRC = ROOT / 'src/unifyIME/Sources'
 COPIES = OUT / 'isolated-sources'
 COPIES.mkdir(exist_ok=True)
+if options.model_assets:
+    isolated_home = OUT / 'isolated-data'
+    isolated_home.mkdir(exist_ok=True)
+    (isolated_home / 'CommitModel').symlink_to(options.model_assets.resolve(), target_is_directory=True)
 
 injected = r'''
     static func auditNative() {
@@ -58,6 +71,7 @@ injected = r'''
                         "vocab_revision": vocab?.revision ?? 0, "vocab_terms": vocab?.entries.map(\.surface) ?? [],
                         "vocab_live": availablePhrases,
                         "sources": ctl.unifiedState().sourceInputs,
+                        "model_prepared": ctl.preparedCommitModel?.answer(until: .now()) != nil,
                         "candidates": snap.candidateEntries.map(\.text)]
                 }
                 func key(_ code: UInt16, _ chars: String = "", _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false) -> Bool {
@@ -67,6 +81,7 @@ injected = r'''
                     return ctl.handle(event, client: client)
                 }
                 for action in row["keys"] as! [String] {
+                    let started = ProcessInfo.processInfo.systemUptime
                     var handled = true
                     if action.hasPrefix("flags:") {
                         let parts = action.split(separator: ":", omittingEmptySubsequences: false)
@@ -114,11 +129,19 @@ injected = r'''
                     } else if action == "command-tab" { handled = ctl.didCommand(by: #selector(NSResponder.insertTab(_:)), client: client)
                     } else if action == "command-page-up" { handled = ctl.didCommand(by: #selector(NSResponder.pageUp(_:)), client: client)
                     } else if action == "wait" { RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+                    } else if action == "wait-model" {
+                        let deadline = Date().addingTimeInterval(45)
+                        while ctl.preparedCommitModel?.answer(until: .now()) == nil && Date() < deadline {
+                            RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+                        }
                     } else {
                         let codes: [String: UInt16] = ["left":123,"right":124,"home":115,"end":119,"down":125,"up":126,"tab":48,"page-down":121,"esc":53,"enter":36,"space":49,"backspace":51,"delete":117]
                         if let code = codes[action] { handled = key(code) }
                     }
-                    states.append(state(action, handled))
+                    let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                    var snapshot = state(action, handled)
+                    snapshot["handler_ms"] = elapsed
+                    states.append(snapshot)
                 }
                 ctl.pendingRawReplayWorkItem?.cancel()
                 ctl.pendingMergeWorkItem?.cancel()
@@ -145,6 +168,9 @@ for folder in [SRC, ROOT/'src/phoneticIME/Sources', ROOT/'src/englishIME/Sources
             assert needle in text
             text = text.replace(needle, 'URL(fileURLWithPath: '+json.dumps(str(OUT/'isolated-data'))+', isDirectory: true)')
             text = text.replace('Bundle.main.bundleIdentifier ?? "com.vader.inputmethod.UnifyIME"', json.dumps(suite))
+        elif path.name == 'CommitModel.swift' and options.model_app:
+            bundle = 'Bundle(url: URL(fileURLWithPath: '+json.dumps(str(options.model_app.resolve()), ensure_ascii=False)+'))!'
+            text = text.replace('Bundle.main.', bundle + '.')
         # 隔離分散式 UI 通知，避免影響現用輸入法的 helper。
         text = text.replace('com.vader.unifyime.state', 'local.unifyime.audit.state')
         text = text.replace('com.vader.unifyime.caretMode', 'local.unifyime.audit.caretMode')
@@ -346,6 +372,16 @@ rows.extend([
     dict(row_id='vocabulary-cross-language', track_vocabulary=True,
         keys=['raw:su3cl3verygood', 'home', 'shift-end', 'enter', 'enter']),
 ])
+if options.model_app:
+    rows[:0] = [
+        dict(row_id='commit-model-asynchronous',
+             keys=['raw:su3cl3wu0fu4', 'flush', 'wait-model', 'enter'], expected='你好天氣'),
+        dict(row_id='commit-model-punctuation',
+             keys=['raw:su3cl3wu0fu4', 'shift:<', 'raw:su3cl3wu0fu4', 'flush', 'wait-model', 'enter'],
+             expected='你好天氣，你好天氣'),
+        dict(row_id='commit-model-manual-lock',
+             keys=['raw:su3cl3wu0fu4', 'down', 'choose-alternative', 'wait', 'enter', 'enter']),
+    ]
 (OUT/'native-matrix.jsonl').write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows))
 r=subprocess.run([str(OUT/'UnifyIMEIsolated'),'audit-native'],env=env,text=True,input=(OUT/'native-matrix.jsonl').read_text(),capture_output=True,timeout=600)
 (OUT/'native-matrix-results.jsonl').write_text(r.stdout)
@@ -355,7 +391,13 @@ actual={row['row_id']:row for row in map(json.loads,r.stdout.splitlines())}
 summary=[]
 for row in rows:
     states=actual[row['row_id']]['states']; last=states[-1]
-    if row['row_id'].startswith('edit-'):
+    if row['row_id'] in ('commit-model-asynchronous', 'commit-model-punctuation'):
+        prepared = next(s for s in states if s['action']=='wait-model')
+        passed = prepared['model_prepared'] and last['committed']==row['expected'] and not last['has_composition']
+    elif row['row_id'] == 'commit-model-manual-lock':
+        chosen = next(s for s in states if s['action']=='choose-alternative')
+        passed = bool(chosen['chosen']) and chosen['chosen'] in last['committed'] and not last['model_prepared']
+    elif row['row_id'].startswith('edit-'):
         inserted=['ㄋㄧˇ','ㄏㄠˇ'];inserted.insert(row['cursor'],'ㄋㄧˇ')
         flushes=[s for s in states if s['action']=='flush']
         after_backspace=next(s for s in states if s['action']=='backspace')

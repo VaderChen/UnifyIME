@@ -279,7 +279,16 @@ final class IMEProbeEngine {
         }
         finalizePendingReadingForCommit()
         lastCommittedReadingsDisplay = allReadings.map(Self.displayedReading).joined(separator: " / ")
-        let output = unifiedPrediction().presentation.markedText
+        let baseline = unifiedPrediction().presentation.markedText
+        let insertion = compositionAnchorCursor ?? committedCursor
+        let output: String
+        if CommitModel.isReplay, let model = CommitModel.shared,
+           let request = CommitModelRequest(baseline: baseline, state: unifiedState(),
+                                            left: String(committedBuffer.prefix(insertion).suffix(64))) {
+            output = model.replayAnswer(request)
+        } else {
+            output = baseline
+        }
         if !output.isEmpty {
             let originalCursor = committedCursor
             committedCursor = compositionAnchorCursor ?? committedCursor

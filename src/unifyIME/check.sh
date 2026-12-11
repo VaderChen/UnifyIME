@@ -39,6 +39,10 @@ echo "[check] smoke: ranker-status"
 if [[ "$RUN_SELFTEST" == "1" ]]; then
   echo "[check] 模型交易與資料契約 smoke"
   python3 "$ROOT/scripts/maintenance_smoke.py"
+  COMMIT_MODEL_PYTHON="${APP_BIN:h:h}/Resources/CommitModel/runtime/bin/python3.12"
+  if [[ -x "$COMMIT_MODEL_PYTHON" ]]; then
+    "$COMMIT_MODEL_PYTHON" -I -B "$ROOT/scripts/commit_model_install_smoke.py"
+  fi
 
   echo "[check] 有界 LRU 快取 smoke"
   (

@@ -438,6 +438,18 @@ private func printJSONObjectLine(_ object: [String: Any]) -> Int32 {
 }
 
 func runUnifyIMEAppEntry() {
+    if CommandLine.arguments.dropFirst().first == "commit-model-install" {
+        let args = CommandLine.arguments.dropFirst(2)
+        guard args.count <= 1 else {
+            fputs("用法：UnifyIME commit-model-install [分件資料夾]\n", stderr)
+            exit(2)
+        }
+        exit(CommitModel.installAssets(from: args.first))
+    }
+    if CommandLine.arguments.dropFirst().first == "commit-model-status" {
+        print(CommitModel.shared == nil ? "commit_model_installed=false" : "commit_model_installed=true")
+        return
+    }
     if CommandLine.arguments.dropFirst().first == "mcp" {
         PersonalVocabularyMCP.run()
         return
@@ -648,7 +660,9 @@ func runUnifyIMEAppEntry() {
         } catch {
             reportCLIError(error, path: inputPath)
         }
-        exit(imeActionBatchProbe(rows))
+        let status = imeActionBatchProbe(rows)
+        CommitModel.finishReplay()
+        exit(status)
     }
 
     if CommandLine.arguments.dropFirst().first == "en-ime-action-batch-replay" {

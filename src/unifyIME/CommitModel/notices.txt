@@ -1,0 +1,41 @@
+全一輸入法 arm64 本機模型資料
+
+Apache License 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+Qwen3-4B-Base MLX 量化版，Xylolabs，b24b9a02b1423b786beee3164b7bb286d7f448c4。
+https://huggingface.co/Xylolabs/Qwen3-4B-Base-MLX-4bit/tree/b24b9a02b1423b786beee3164b7bb286d7f448c4
+原始授權與變更通知位於 qwen3-base/LICENSE、qwen3-base/NOTICE。
+
+Qwen3.5-0.8B-TW-IME，alpha34727。權重轉為 MLX 量化格式。
+https://huggingface.co/alpha34727/Qwen3.5-0.8B-TW-IME
+原始授權與資料來源位於 qwen35-tw-ime-08-raw/LICENSE、qwen35-tw-ime-08-raw/sources.json。
+
+Zhiyi Pumpkin E88M 的 slim ONNX 分類模型，zhiyi-ime，ab3a055cfc9cb94c99dbda471182556a12e2fc75。
+https://huggingface.co/zhiyi-ime/zhiyi-ml-pumpkin-E88M/tree/ab3a055cfc9cb94c99dbda471182556a12e2fc75
+授權全文位於 pumpkin/LICENSE。
+
+Sloth 注音模型與讀音詞表，Luigi，Apache 2.0。
+https://huggingface.co/Luigi/slothlm-e-12m-zhuyin
+https://huggingface.co/Luigi/sloth-ime-models/tree/e7d13c9c451dc01ab9546be53c574f4dbe0fdd54
+ONNX 來源版本及摘要位於 sloth-onnx/download-evidence.json。
+
+g2pW v2，YC-Chen，fb4784f7dce8466a53dd4f3552f5a4c5b657b90c。
+https://huggingface.co/YC-Chen/g2pW/tree/fb4784f7dce8466a53dd4f3552f5a4c5b657b90c
+BERT 中文 tokenizer 詞表，Google，8f23c25b06e129b6c986331a13d8d025a92cf0ea。
+https://huggingface.co/google-bert/bert-base-chinese/tree/8f23c25b06e129b6c986331a13d8d025a92cf0ea
+
+Unihan 17.0.0 異體表，Copyright © 1991–2025 Unicode, Inc.，Unicode License v3。
+https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
+https://www.unicode.org/license.txt
+
+注音與拼音對照來自小麥注音，MIT。授權位於 mcbopomofo-reference/LICENSE.txt。
+https://github.com/openvanilla/McBopomofo/tree/34fad8208fade9b6f99fe9961baaeb007c1f1bc4
+
+字元上下文統計使用 agentlans/traditional-chinese 的 ODC Attribution 資料庫。
+https://huggingface.co/datasets/agentlans/traditional-chinese
+https://opendatacommons.org/licenses/by/1-0/
+訓練分片資訊位於 phonetic-training.json。模型包提供衍生詞表及統計資料。
+
+詞表與異體對照改編自國家教育研究院資料，沿用 CC BY。
+來源與摘要位於 naer-frequency/sources.json。

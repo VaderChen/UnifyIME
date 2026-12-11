@@ -38,7 +38,7 @@ extension SessionCtl {
         traceState("handleDeleteForward.exit")
     }
 
-    func commitCurrentComposition(_ client: Any!, reason: String) {
+    func commitCurrentComposition(_ client: Any!, reason: String, waitForModel: Bool = false) {
         traceState("commitCurrentComposition.before reason=\(reason)")
         guard hasComposition else { return }
         lastCommitReason = reason
@@ -47,7 +47,7 @@ extension SessionCtl {
         completePendingRecognition()
         finalizePendingReadingForCommit()
         let snap = snapshot()
-        let output = snap.markedText
+        let output = resolveCommitModel(snap.markedText, input: input, waitForModel: waitForModel)
         let replaceRange = currentMarkedRange(for: client)
         let candidates = snap.candidateEntries.map(\.text)
         let selectedValue = candidates.indices.contains(selectedCandidateIndex) ? candidates[selectedCandidateIndex] : "nil"

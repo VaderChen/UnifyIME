@@ -7,6 +7,7 @@ import UserNotifications
 extension SessionCtl {
     func updateMarkedText(_ client: Any!) {
         guard let input = client as? IMKTextInput else { return }
+        prepareCommitModel(input)
         let snap = snapshot()
         let candidateEntries = snap.candidateEntries
         let candidates = candidateEntries.map(\.text)

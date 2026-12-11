@@ -143,6 +143,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=100, metavar="段數",
                         help="每個輸入引擎程序重播的段數，預設 100。")
     parser.add_argument("--resume", action="store_true", help="核對已保存的段落後，從下一段繼續固定鍵序重播。")
+    parser.add_argument("--require-commit-model", action="store_true", help="每批須有正式提交模型回覆，並記錄模型耗時。")
     parser.add_argument("--minimum-exact", type=int, metavar="百分比",
                         help="整段逐字完全一致的最低百分比。未達門檻時保留報告並回傳失敗。")
     args = parser.parse_args()
@@ -166,6 +167,7 @@ def main():
 
 def replay(args, cli):
     started = time.monotonic()
+    model_batches = []
     with tempfile.TemporaryDirectory(dir=args.output) as temporary:
         scratch = Path(temporary)
         env = dict(os.environ, CFFIXED_USER_HOME=temporary, UNIFYIME_SELECTION_LOG_ENABLED="0",
@@ -178,6 +180,15 @@ def replay(args, cli):
             if result.returncode:
                 detail = result.stderr.strip() or "重播程序未提供錯誤訊息"
                 raise RuntimeError(f"{command} 結束碼 {result.returncode}\n{detail}")
+            if command == "zh-ime-action-batch-replay" and args.require_commit_model:
+                replies = re.findall(r"^commit_model: responses=(\d+)/(\d+)$", result.stderr, re.MULTILINE)
+                timings = re.findall(r"^commit_model: timings=(\{.*\})$", result.stderr, re.MULTILINE)
+                decisions = re.findall(r"^commit_model: decisions=(\{.*\})$", result.stderr, re.MULTILINE)
+                if (len(replies) != 1 or len(timings) != 1 or len(decisions) != 1
+                        or not 0 < int(replies[0][0]) <= int(replies[0][1])):
+                    raise RuntimeError("提交模型未完成本批重播。\n" + result.stderr)
+                model_batches.append({"replies": int(replies[0][0]), "requests": int(replies[0][1]),
+                                      "timings": json.loads(timings[0]), "decisions": json.loads(decisions[0])})
             return list(map(json.loads, result.stdout.splitlines()))
 
         if args.keys:
@@ -246,6 +257,9 @@ def replay(args, cli):
                 if checkpoint["passages"] == len(completed):
                     prior_seconds = checkpoint["seconds"]
                 batch_sizes = checkpoint["batch_sizes"]
+                model_batches = checkpoint.get("commit_model_batches", [])
+            if args.require_commit_model and completed and (not model_batches or checkpoint["passages"] != len(completed)):
+                raise ValueError("原先的重播缺少已完成段落的提交模型回覆紀錄")
         else:
             atomic_write(keys_path, keys_data, scratch)
         baseline = None
@@ -284,6 +298,8 @@ def replay(args, cli):
             checkpoint = {"keys_sha256": keys_digest, "runtime_sha256": identity, "passages": len(completed),
                           "seconds": prior_seconds + active if prior_seconds is not None else None,
                           "batch_sizes": batch_sizes}
+            if args.require_commit_model:
+                checkpoint["commit_model_batches"] = model_batches
             atomic_write(progress, json.dumps(checkpoint, ensure_ascii=False, indent=2), scratch)
             print(f"已重播 {len(completed)}/{len(rows)} 段", flush=True)
         stats = domains_for(rows, completed)
@@ -299,6 +315,8 @@ def replay(args, cli):
             "batch_size": args.batch_size,
             "seconds": prior_seconds + elapsed if prior_seconds is not None else None,
         }
+        if args.require_commit_model:
+            report["commit_model_batches"] = model_batches
         if args.resume:
             report["resume"] = {"prior_passages": initial, "current_seconds": elapsed,
                                 "batch_sizes": batch_sizes, "prior_timing_available": prior_seconds is not None}

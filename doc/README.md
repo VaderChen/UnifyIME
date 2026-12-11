@@ -117,6 +117,7 @@ CLI 模擬器的左右鍵會先提交組字，與原生 SessionCtl 在組字內�
 
 | 紀錄 | 範圍 |
 | --- | --- |
+| [本機模型發布驗證](發布驗證_20261211_1304.md) | 1.26.1211 build 1304 的模型整合、輸入延遲及固定文章對照 |
 | [發布驗證](發布驗證_20261211.md) | 1.26.1211 build 0915 的原生事件、文章重播、簽章與封裝 |
 | [函式級最佳化](函式級效能與記憶體最佳化_20261003.md) | 838 個函式宣告盤點、候選選取、詞頻、特徵、分詞及前後契約比對 |
 | [整體最佳化](效能與記憶體最佳化_20261003.md) | 詞庫共用、LRU、release 編譯與整體耗時／RSS |
@@ -147,6 +148,8 @@ python3 src/unifyIME/scripts/performance_smoke.py --runs 3
 發布者本機的 `pack.command` 不隨 GitHub 原始碼提供；此工具預設從最新原始碼建置 release，依序簽署、公證輸入法、安裝程式及 DMG，最後產生 SHA-256 校驗檔。安裝程式位於 `scripts/installer/Installer.swift`，只更新目前使用者的輸入法，並處理舊版備份、失敗還原與服務重新載入。
 
 封裝時由 `Resources/Bopomofo.tiff` 產生 ICNS，供安裝程式與 DMG 磁碟使用。所有圖示與資源變更均在簽章前完成。完整參數與操作請參考 [部署說明](DEPLOY.md)。
+
+帶本機模型的 arm64 建置需提供 `UNIFYIME_COMMIT_MODEL_RUNTIME` 及 `UNIFYIME_COMMIT_MODEL_MANIFEST`。使用 arm64 CPython 3.12 安裝 `src/unifyIME/CommitModel/requirements.txt` 的固定版本，MLX 和 MLX Metal 選用同版的 `macosx_14_0_arm64` wheels。執行 `scripts/stage_commit_model_runtime.py` 備妥可搬移的執行環境，執行 `scripts/package_commit_model.py` 從已核對的權重及資料製作 Release 分件。建置時獨立簽署 Python 與原生函式庫，再簽署輸入法。模型及語料的授權見[隨包附帶的通知](../src/unifyIME/CommitModel/notices.txt)。
 
 ## AI 輔助評估
 

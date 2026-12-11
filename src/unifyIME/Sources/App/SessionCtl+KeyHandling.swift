@@ -10,6 +10,9 @@ extension SessionCtl {
     }
 
     override func activateServer(_ client: Any!) {
+        cancelCommitModelPreparation()
+        CommitModel.refreshInstallation()
+        CommitModel.shared?.warmUp()
         shiftLanguageGesture.reset()
         lastCandidateNumberKeyCode = nil
         vocabularySelectionAnchor = nil
@@ -47,6 +50,7 @@ extension SessionCtl {
         appendRuntimeTrace("deactivateServer client=\(String(describing: client))")
         lastCommitReason = "deactivateServer"
         commitCurrentComposition(client, reason: "deactivateServer")
+        cancelCommitModelPreparation()
         CompositionPanelController.shared.hide()
         publishIMEState("")
         IMEUIController.shared.deactivate()
@@ -148,7 +152,7 @@ extension SessionCtl {
         }
         finalizePendingReadingForCommit()
         lastCommitReason = reason
-        commitCurrentComposition(client, reason: reason)
+        commitCurrentComposition(client, reason: reason, waitForModel: true)
     }
 
     @objc(didCommandBySelector:client:)
