@@ -93,7 +93,7 @@ final class BasicCandidatePanelController: NSWindowController {
                 let absoluteIndex = rowStartIndex + offset
                 let rowY = verticalPadding + (CGFloat(offset) * lineHeight)
 
-                let numberText = NSString(string: "\(absoluteIndex + 1)")
+                let numberText = NSString(string: "\(offset + 1)")
                 let numberSize = numberText.size(withAttributes: numberAttrs)
                 numberText.draw(
                     at: CGPoint(
@@ -130,7 +130,6 @@ final class BasicCandidatePanelController: NSWindowController {
     private let listView = CandidateListView(frame: .zero)
     private let bubble: NSVisualEffectView
     private var pinnedTopLeft: NSPoint?
-    private let maxVisibleRows = 7
 
     private init() {
         let rect = NSRect(x: 0, y: 0, width: 168, height: 240)
@@ -200,8 +199,8 @@ final class BasicCandidatePanelController: NSWindowController {
         }
         guard let window, !candidates.isEmpty else { return }
         let safeIndex = max(0, min(selectedIndex, candidates.count - 1))
-        let visibleCount = min(maxVisibleRows, candidates.count)
-        let startIndex = min(max(0, safeIndex - visibleCount / 2), max(0, candidates.count - visibleCount))
+        let startIndex = safeIndex / candidatePageSize * candidatePageSize
+        let visibleCount = min(candidatePageSize, candidates.count - startIndex)
         let horizontalPadding: CGFloat = 8
         let verticalPadding: CGFloat = 10
         let numberColumnWidth: CGFloat = 20

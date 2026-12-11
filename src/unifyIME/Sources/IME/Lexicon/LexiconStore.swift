@@ -40,6 +40,12 @@ struct LexiconStore {
     }()
     /// 不同覆寫表不可共用讀音查詢結果。
     private let candidateCache = BoundedLRUCache<String, [String]>(capacity: 512)
+    private struct CompositionReading: Hashable {
+        let reading: String
+        let syllableCount: Int
+    }
+    private let compositionCache = BoundedLRUCache<CompositionReading, [String]>(capacity: 512)
+
     struct CompositionMatch {
         let surface: String
         let reading: String
@@ -145,12 +151,19 @@ struct LexiconStore {
         if syllableCount == 1 {
             return resolveCandidates(for: reading).filter { $0.count == 1 }
         }
-        var base: [String] = []
-        var seen = Set<String>()
-        appendCandidates(forReading: reading, into: &base, seen: &seen)
-        return PersonalVocabularyStore.candidates(reading: reading, base: base).filter {
-            $0.count == syllableCount && Self.isDisplayableCandidate($0)
+        let key = CompositionReading(reading: reading, syllableCount: syllableCount)
+        let base: [String]
+        if let cached = compositionCache.value(for: key) {
+            base = cached
+        } else {
+            var candidates: [String] = []
+            var seen = Set<String>()
+            appendCandidates(forReading: reading, into: &candidates, seen: &seen)
+            base = candidates.filter { $0.count == syllableCount && Self.isDisplayableCandidate($0) }
+            compositionCache.store(base, for: key)
         }
+        // 快取只保存固定詞庫，剛加入的個人詞彙立即參與相同讀音的組字。
+        return PersonalVocabularyStore.candidates(reading: reading, base: base).filter { $0.count == syllableCount }
     }
 
     /// 精確整詞不存在時，才補足未標聲調；不更改音節、明確聲調或單字查詢。

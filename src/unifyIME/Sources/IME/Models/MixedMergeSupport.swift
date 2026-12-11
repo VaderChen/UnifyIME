@@ -81,20 +81,34 @@ enum MixedCompositionResolver {
             fixedPrimaryCoverages = [RawSpanCoverage(targetID: primaryTargetID, start: 0,
                 end: rawBuffer.count, text: value, score: 100_000)]
         }
+        var protectedPhoneticCoverages: [RawSpanCoverage] = []
         if !prefersWholeEnglishSpan && !hasFullChineseWord {
             let strongEnglishCoverages = strongestExactEnglishCoverages(in: rawBuffer)
             if !strongEnglishCoverages.isEmpty {
+                protectedPhoneticCoverages = attestedPhoneticCoverages(in: rawBuffer,
+                    crossing: strongEnglishCoverages, primaryTargetID: primaryTargetID, behavior: primaryBehavior)
+                let remainingEnglish = strongEnglishCoverages.filter { english in
+                    !protectedPhoneticCoverages.contains { chinese in
+                        chinese.start < english.end && english.start < chinese.end
+                    }
+                }
+                fixedPrimaryCoverages.removeAll { existing in
+                    protectedPhoneticCoverages.contains { chinese in
+                        chinese.start < existing.end && existing.start < chinese.end
+                    }
+                }
                 // Keep only the stable Chinese prefix before the first exact
                 // English span. Recompute gaps between/after English spans
                 // locally: those are the regions where a whole-buffer phonetic
                 // preview can be polluted (for example 一啟 vs 一起). This also
                 // avoids replaying the unchanged sentence prefix on every key.
-                let firstEnglishStart = strongEnglishCoverages.map(\.start).min() ?? 0
+                let firstEnglishStart = remainingEnglish.map(\.start).min() ?? rawBuffer.count
                 let stablePrimaryPrefix = fixedPrimaryCoverages.filter {
                     $0.end <= firstEnglishStart
                 }
                 // 不跨會話沿用僅依字串快取的決策；已確認內容由來源範圍保護。
-                fixedPrimaryCoverages = nonOverlappingCoverages(stablePrimaryPrefix + strongEnglishCoverages)
+                fixedPrimaryCoverages = nonOverlappingCoverages(stablePrimaryPrefix
+                    + protectedPhoneticCoverages + remainingEnglish)
             }
         }
         var analysis: MixedMergeAnalysis
@@ -131,6 +145,30 @@ enum MixedCompositionResolver {
             if hasFullChineseWord {
                 return MixedCompositionResolution(analysis: analysis, materializedState: nil)
             }
+            // 暫留的拉丁原鍵串可能正好是已知的多音節中文詞。
+            // 只有英文詞庫和可延伸前綴皆無依據時，才用精確注音詞覆蓋該區段。
+            let englishCoverages = analysis.merge.coverages.filter { $0.targetID == "english-ime" }
+            let provisionalEnglish = englishCoverages.filter { coverage in
+                coverage.text.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) } &&
+                    EnglishIMEEngine.mixedEnglishEvidence(for: coverage.text) == nil &&
+                    !EnglishIMEEngine.canExtendMixedEnglishToken(coverage.text)
+            }
+            let recovered = attestedPhoneticCoverages(in: rawBuffer, crossing: provisionalEnglish,
+                primaryTargetID: primaryTargetID, behavior: primaryBehavior, includeAlignedSpans: true).filter { chinese in
+                    !englishCoverages.contains { english in
+                        chinese.start < english.end && english.start < chinese.end && !provisionalEnglish.contains(english)
+                    }
+                }
+            if !recovered.isEmpty {
+                fixedPrimaryCoverages.removeAll { existing in
+                    recovered.contains { $0.start < existing.end && existing.start < $0.end }
+                }
+                fixedPrimaryCoverages = nonOverlappingCoverages(fixedPrimaryCoverages + recovered)
+                protectedPhoneticCoverages += recovered
+                analysis = MixedMergeSupport.analyze(rawBuffer: rawBuffer, primaryTargetID: primaryTargetID,
+                    fixedPrimaryCoverages: fixedPrimaryCoverages,
+                    preferIncrementalTailOptimization: previousIncrementalAnalysis != nil)
+            }
         }
         if let englishText = exactFullEnglishCandidate,
            !analysis.detectedEnglishCandidates.contains(where: {
@@ -154,7 +192,12 @@ enum MixedCompositionResolver {
 
         let merge = analysis.merge
         let usesSecondaryTarget = merge.coverages.contains { $0.targetID != primaryTargetID }
-        guard merge.fullCoverage, usesSecondaryTarget else {
+        let recoveredChinese = !protectedPhoneticCoverages.isEmpty && primaryState.automaticLockedKeys.contains {
+            primaryState.segmentOverrides[$0]?.unicodeScalars.contains(where: {
+                $0.isASCII && CharacterSet.letters.contains($0)
+            }) == true
+        }
+        guard merge.fullCoverage, usesSecondaryTarget || recoveredChinese else {
             return MixedCompositionResolution(analysis: analysis, materializedState: nil)
         }
 
@@ -305,6 +348,99 @@ enum MixedCompositionResolver {
         }
         state.rawReadingSymbols = (state.allReadings.joined() + state.currentReading).map(String.init)
         return MixedCompositionResolution(analysis: analysis, materializedState: state)
+    }
+
+    /// 英文片段若截斷可精確組成常用詞的注音，保留整個詞的原始鍵序。
+    private static func attestedPhoneticCoverages(in rawBuffer: String, crossing english: [RawSpanCoverage],
+        primaryTargetID: String, behavior: CompositionLanguageBehavior,
+        includeAlignedSpans: Bool = false) -> [RawSpanCoverage] {
+        guard !english.isEmpty else { return [] }
+        var state = UnifiedCompositionState()
+        behavior.feed(token: rawBuffer, state: &state)
+        if !state.currentReading.isEmpty { behavior.feed(token: "<space>", state: &state) }
+        let readings = state.allReadings
+        let rawUnits = state.sourceInputs
+        guard readings.count >= 2, rawUnits.count == readings.count, rawUnits.joined() == rawBuffer else { return [] }
+
+        var offsets = [0]
+        for raw in rawUnits { offsets.append(offsets.last! + raw.count) }
+        let boundaries = Set(offsets)
+        let crossings = includeAlignedSpans ? english : english.filter {
+            !boundaries.contains($0.start) || !boundaries.contains($0.end)
+        }
+        let weights = LexiconStore.loadPhraseContextStats().readingSurfaceWeights
+        let alignedPhrases = includeAlignedSpans ? [] : alignedPhoneticPhraseRanges(rawBuffer: rawBuffer,
+            offsets: offsets, rawUnits: rawUnits, readings: readings, english: english, weights: weights)
+        guard !crossings.isEmpty || !alignedPhrases.isEmpty else { return [] }
+        var supported: [RawSpanCoverage] = []
+        for start in 0..<(readings.count - 1) {
+            var reading = readings[start]
+            for end in (start + 2)...min(readings.count, start + 8) {
+                reading += readings[end - 1]
+                let rawStart = offsets[start]
+                let rawEnd = offsets[end]
+                guard alignedPhrases.contains(rawStart..<rawEnd) ||
+                        crossings.contains(where: { rawStart <= $0.start && $0.end <= rawEnd }),
+                      let words = weights[reading],
+                      let preferred = words.filter({ $0.value >= 20 && $0.key.count == end - start
+                          && LexiconStore.isDisplayableCandidate($0.key) }).max(by: {
+                              $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value
+                          }) else { continue }
+                supported.append(RawSpanCoverage(targetID: primaryTargetID, start: rawStart,
+                    end: rawEnd, text: preferred.key, score: 100_000 + preferred.value))
+            }
+        }
+        return nonOverlappingCoverages(supported)
+    }
+
+    /// 短英文與數個完整注音重疊時，以緊接的聲調及現有詞庫確認組字範圍。
+    private static func alignedPhoneticPhraseRanges(rawBuffer: String, offsets: [Int], rawUnits: [String],
+        readings: [String], english: [RawSpanCoverage], weights: [String: [String: Double]]) -> Set<Range<Int>> {
+        let keys = Array(rawBuffer.utf8)
+        // 非 ASCII 字元的陣列位置與原始按鍵範圍不同。
+        guard keys.count == rawBuffer.count else { return [] }
+        func rawKeyRange(_ range: Range<Int>) -> Range<Int> {
+            offsets[range.lowerBound]..<offsets[range.upperBound]
+        }
+        func attested(_ range: Range<Int>) -> Bool {
+            weights[readings[range].joined()]?.contains {
+                $0.value >= 20 && $0.key.count == range.count && LexiconStore.isDisplayableCandidate($0.key)
+            } == true
+        }
+        func clearOfOtherEnglish(_ range: Range<Int>, span: RawSpanCoverage) -> Bool {
+            !english.contains {
+                $0 != span && $0.start < range.upperBound && range.lowerBound < $0.end
+            }
+        }
+        var result = Set<Range<Int>>()
+        for span in english {
+            guard (2...3).contains(span.end - span.start),
+                  keys[span.start..<span.end].allSatisfy({ (97...122).contains($0) }),
+                  let first = offsets.firstIndex(of: span.start),
+                  let following = offsets.firstIndex(of: span.end), following - first >= 2,
+                  following < rawUnits.count, let toneKey = rawUnits[following].last,
+                  let tone = SessionCtl.bopomofoMap[String(toneKey)], SessionCtl.isToneMarkSymbol(tone) else { continue }
+            let word = first..<(following + 1)
+            let whole = rawKeyRange(word)
+            if clearOfOtherEnglish(whole, span: span), attested(word) {
+                result.insert(whole)
+                continue
+            }
+            // 也容許兩個相鄰的精確中文詞共同跨過英文區段。
+            for start in max(0, first - 1)...first {
+                for boundary in (start + 2)...following where attested(start..<boundary) {
+                    let minimumEnd = max(following + 1, boundary + 2)
+                    let maximumEnd = min(readings.count, boundary + 4)
+                    guard minimumEnd <= maximumEnd else { continue }
+                    for end in minimumEnd...maximumEnd where attested(boundary..<end) {
+                        guard clearOfOtherEnglish(rawKeyRange(start..<end), span: span) else { continue }
+                        result.insert(rawKeyRange(start..<boundary))
+                        result.insert(rawKeyRange(boundary..<end))
+                    }
+                }
+            }
+        }
+        return result
     }
 
     private static func sourceWindow(state: UnifiedCompositionState, rawBuffer: String,
@@ -462,8 +598,39 @@ enum MixedCompositionResolver {
                entries.contains(where: { $0.count == 1 }) { return false }
             return true
         }
+        // 單字延伸若會拆散緊鄰的精確中文詞，保留原本已成立的完整英文詞。
+        let completeSpans = Set(coverageCandidates.lazy.filter(\.isExact).map {
+            $0.coverage.start..<$0.coverage.end
+        })
+        let weights = LexiconStore.loadPhraseContextStats().readingSurfaceWeights
+        var nextWordSupport: [Int: Bool] = [:]
+        func followedByAttestedWord(at start: Int) -> Bool {
+            if let cached = nextWordSupport[start] { return cached }
+            var raw = ""
+            var explicitTones = 0
+            var supported = false
+            for index in start..<min(start + 8, characters.count) {
+                let key = String(characters[index])
+                guard let symbol = SessionCtl.bopomofoMap[key] else { break }
+                raw += key
+                if SessionCtl.isToneMarkSymbol(symbol) { explicitTones += 1 }
+                guard explicitTones == 2 else { continue }
+                var state = UnifiedCompositionState()
+                CompositionLanguageRegistry.primary.feed(token: raw, state: &state)
+                let reading = state.allReadings.joined()
+                supported = state.allReadings.count == 2 && state.currentReading.isEmpty
+                    && weights[reading]?.contains(where: { $0.key.count == 2 && $0.value >= 20 }) == true
+                break
+            }
+            nextWordSupport[start] = supported
+            return supported
+        }
         for match in coverageCandidates {
             let coverage = match.coverage
+            let end = coverage.end
+            if match.isExact, end - coverage.start >= 5,
+               completeSpans.contains(coverage.start..<(end - 1)),
+               followedByAttestedWord(at: end - 1), !followedByAttestedWord(at: end) { continue }
             guard coverage.end - coverage.start >= 4 || acceptsShortWord(coverage),
                   hasValidFollowingBoundary(coverage.end) else { continue }
             candidatesByStart[coverage.start, default: []].append(match)

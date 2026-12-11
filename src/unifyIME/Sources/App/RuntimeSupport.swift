@@ -68,6 +68,7 @@ let isDebugHelperMode = ProcessInfo.processInfo.environment["UNIFYIME_DEBUG_HELP
     || ProcessInfo.processInfo.environment["FASTCHIME_DEBUG_HELPER"] == "1"
 let helperCaretXOffset: CGFloat = 8
 let visibleCandidateLimit = 20
+let candidatePageSize = 7
 let fastChIMEDataDir = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/UnifyIME", isDirectory: true)
 let runtimeTempDir = fastChIMEDataDir.appendingPathComponent("temp", isDirectory: true)

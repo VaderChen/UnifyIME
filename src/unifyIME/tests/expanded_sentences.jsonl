@@ -1,0 +1,66 @@
+{"case_id": "sentence-01", "domain": "日常", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄅㄚˇ ㄔㄨㄤ ㄏㄨˋ ㄍㄨㄢ ㄏㄠˇ", "raw": "fu/3183tj;cj4ej0cl3", "expected": "請把窗戶關好"}
+{"case_id": "sentence-02", "domain": "日常", "mode": "zh", "reading": "ㄐㄧㄣ ㄊㄧㄢ ㄨㄢˇ ㄕㄤˋ ㄧㄠˋ ㄒㄧㄚˋ ㄩˇ", "raw": "rupwu0j03g;4ul4vu84m3", "expected": "今天晚上要下雨"}
+{"case_id": "sentence-03", "domain": "日常", "mode": "zh", "reading": "ㄗㄠˇ ㄕㄤˋ ㄔㄨ ㄇㄣˊ ㄐㄧˋ ㄉㄜ˙ ㄉㄞˋ ㄙㄢˇ", "raw": "yl3g;4tjap6ru42k7294n03", "expected": "早上出門記得帶傘"}
+{"case_id": "sentence-04", "domain": "日常", "mode": "zh", "reading": "ㄅㄧㄥ ㄒㄧㄤ ㄌㄧˇ ㄏㄞˊ ㄧㄡˇ ㄧ ㄏㄜˊ ㄋㄧㄡˊ ㄋㄞˇ", "raw": "1u/vu;xu3c96u.3uck6su.6s93", "expected": "冰箱裡還有一盒牛奶"}
+{"case_id": "sentence-05", "domain": "日常", "mode": "zh", "reading": "ㄇㄚˊ ㄈㄢˊ ㄗㄞˋ ㄉㄥˇ ㄨㄛˇ ㄧ ㄒㄧㄚˋ", "raw": "a86z06y942/3ji3uvu84", "expected": "麻煩再等我一下"}
+{"case_id": "sentence-06", "domain": "日常", "mode": "zh", "reading": "ㄏㄨㄟˊ ㄐㄧㄚ ㄑㄧㄢˊ ㄒㄧㄢ ㄇㄞˇ ㄧ ㄅㄠ ㄊㄨˇ ㄙ", "raw": "cjo6ru8fu06vu0a93u1lwj3n", "expected": "回家前先買一包吐司"}
+{"case_id": "sentence-07", "domain": "工作", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄗㄞˋ ㄏㄨㄟˋ ㄧˋ ㄑㄧㄢˊ ㄑㄩㄝˋ ㄖㄣˋ ㄩˋ ㄙㄨㄢˋ", "raw": "fu/3y94cjo4u4fu06fm,4bp4m4nj04", "expected": "請在會議前確認預算"}
+{"case_id": "sentence-08", "domain": "工作", "mode": "zh", "reading": "ㄅㄚˇ ㄈㄨˋ ㄐㄧㄢˋ ㄓㄨㄢˇ ㄐㄧˋ ㄍㄟˇ ㄓㄨˇ ㄍㄨㄢˇ", "raw": "183zj4ru045j03ru4eo35j3ej03", "expected": "把附件轉寄給主管"}
+{"case_id": "sentence-09", "domain": "工作", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄊㄨㄥˊ ㄕˋ ㄒㄧㄝˊ ㄓㄨˋ ㄓㄥˇ ㄌㄧˇ ㄗ ㄌㄧㄠˋ", "raw": "fu/3wj/6g4vu,65j45/3xu3yxul4", "expected": "請同事協助整理資料"}
+{"case_id": "sentence-10", "domain": "工作", "mode": "zh", "reading": "ㄓㄜˋ ㄈㄣˋ ㄅㄠˋ ㄅㄧㄠˇ ㄒㄩ ㄧㄠˋ ㄗㄞˋ ㄑㄩㄝˋ ㄖㄣˋ", "raw": "5k4zp41l41ul3vmul4y94fm,4bp4", "expected": "這份報表需要再確認"}
+{"case_id": "sentence-11", "domain": "工作", "mode": "zh", "reading": "ㄎㄜˋ ㄏㄨˋ ㄒㄧ ㄨㄤˋ ㄧㄢˊ ㄏㄡˋ ㄐㄧㄠ ㄏㄨㄛˋ", "raw": "dk4cj4vuj;4u06c.4rulcji4", "expected": "客戶希望延後交貨"}
+{"case_id": "sentence-12", "domain": "工作", "mode": "zh", "reading": "ㄒㄧㄚˋ ㄨˇ ㄏㄨㄟˊ ㄈㄨˋ ㄍㄨㄥ ㄧㄥˋ ㄕㄤ ㄉㄜ˙ ㄅㄠˋ ㄐㄧㄚˋ", "raw": "vu84j3cjo6zj4ej/u/4g;2k71l4ru84", "expected": "下午回覆供應商的報價"}
+{"case_id": "sentence-13", "domain": "交通", "mode": "zh", "reading": "ㄒㄧㄚˋ ㄧ ㄓㄢˋ ㄑㄧㄥˇ ㄓㄨㄣˇ ㄅㄟˋ ㄒㄧㄚˋ ㄔㄜ", "raw": "vu84u504fu/35jp31o4vu84tk", "expected": "下一站請準備下車"}
+{"case_id": "sentence-14", "domain": "交通", "mode": "zh", "reading": "ㄨㄛˇ ㄇㄣ˙ ㄗㄞˋ ㄔㄜ ㄓㄢˋ ㄖㄨˋ ㄎㄡˇ ㄐㄧˊ ㄏㄜˊ", "raw": "ji3ap7y94tk504bj4d.3ru6ck6", "expected": "我們在車站入口集合"}
+{"case_id": "sentence-15", "domain": "交通", "mode": "zh", "reading": "ㄍㄨㄥ ㄔㄜ ㄍㄞˇ ㄗㄡˇ ㄌㄧㄥˋ ㄧ ㄊㄧㄠˊ ㄌㄨˋ ㄒㄧㄢˋ", "raw": "ej/tke93y.3xu/4uwul6xj4vu04", "expected": "公車改走另一條路線"}
+{"case_id": "sentence-16", "domain": "交通", "mode": "zh", "reading": "ㄅㄢ ㄐㄧ ㄧㄣ ㄉㄚˋ ㄩˇ ㄧㄢˊ ㄨˋ", "raw": "10ruup284m3u06j4", "expected": "班機因大雨延誤"}
+{"case_id": "sentence-17", "domain": "交通", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄗㄞˋ ㄒㄧㄚˋ ㄧ ㄍㄜˋ ㄌㄨˋ ㄎㄡˇ ㄧㄡˋ ㄓㄨㄢˇ", "raw": "fu/3y94vu84uek4xj4d.3u.45j03", "expected": "請在下一個路口右轉"}
+{"case_id": "sentence-18", "domain": "交通", "mode": "zh", "reading": "ㄉㄠˋ ㄩㄝˋ ㄊㄞˊ ㄑㄧㄢˊ ㄒㄧㄢ ㄔㄚˊ ㄎㄢˋ ㄕˊ ㄎㄜˋ ㄅㄧㄠˇ", "raw": "2l4m,4w96fu06vu0t86d04g6dk41ul3", "expected": "到月台前先查看時刻表"}
+{"case_id": "sentence-19", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄓㄜˋ ㄅㄣˇ ㄒㄧㄠˇ ㄕㄨㄛ ㄉㄜ˙ ㄐㄧㄝˊ ㄐㄩˊ ㄏㄣˇ ㄧˋ ㄨㄞˋ", "raw": "5k41p3vul3gji2k7ru,6rm6cp3u4j94", "expected": "這本小說的結局很意外"}
+{"case_id": "sentence-20", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄉㄨˊ ㄨㄢˊ ㄉㄧˋ ㄦˋ ㄓㄤ ㄗㄞˋ ㄏㄨㄟˊ ㄉㄚˊ", "raw": "fu/32j6j062u4-45;y94cjo6286", "expected": "請讀完第二章再回答"}
+{"case_id": "sentence-21", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄊㄨˊ ㄕㄨ ㄍㄨㄢˇ ㄐㄧㄣ ㄊㄧㄢ ㄊㄧˊ ㄗㄠˇ ㄍㄨㄢ ㄇㄣˊ", "raw": "wj6gjej03rupwu0wu6yl3ej0ap6", "expected": "圖書館今天提早關門"}
+{"case_id": "sentence-22", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄌㄠˇ ㄕ ㄗㄞˋ ㄏㄟ ㄅㄢˇ ㄕㄤˋ ㄒㄧㄝˇ ㄒㄧㄚˋ ㄓㄨㄥˋ ㄉㄧㄢˇ", "raw": "xl3gy94co103g;4vu,3vu845j/42u03", "expected": "老師在黑板上寫下重點"}
+{"case_id": "sentence-23", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄩㄥˋ ㄗˋ ㄐㄧˇ ㄉㄜ˙ ㄏㄨㄚˋ ㄕㄨㄛ ㄇㄧㄥˊ", "raw": "fu/3m/4y4ru32k7cj84gjiau/6", "expected": "請用自己的話說明"}
+{"case_id": "sentence-24", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄓㄜˋ ㄍㄜˋ ㄌㄧˋ ㄗ˙ ㄅㄧˇ ㄕㄤˋ ㄧ ㄊㄧˊ ㄐㄧㄢˇ ㄉㄢ", "raw": "5k4ek4xu4y71u3g;4uwu6ru0320", "expected": "這個例子比上一題簡單"}
+{"case_id": "sentence-25", "domain": "公共資訊", "mode": "zh", "reading": "ㄕˋ ㄈㄨˇ ㄐㄧㄤ ㄍㄨㄥ ㄅㄨˋ ㄗㄨㄟˋ ㄒㄧㄣ ㄉㄧㄠˋ ㄔㄚˊ ㄐㄧㄝˊ ㄍㄨㄛˇ", "raw": "g4zj3ru;ej/1j4yjo4vup2ul4t86ru,6eji3", "expected": "市府將公布最新調查結果"}
+{"case_id": "sentence-26", "domain": "公共資訊", "mode": "zh", "reading": "ㄅㄣˇ ㄓㄡ ㄇㄛˋ ㄐㄩˇ ㄅㄢˋ ㄉㄧˋ ㄈㄤ ㄕˋ ㄐㄧˊ", "raw": "1p35.ai4rm31042u4z;g4ru6", "expected": "本週末舉辦地方市集"}
+{"case_id": "sentence-27", "domain": "公共資訊", "mode": "zh", "reading": "ㄒㄧㄤˊ ㄒㄧˋ ㄗ ㄌㄧㄠˋ ㄎㄜˇ ㄧˇ ㄕㄤˋ ㄨㄤˇ ㄔㄚˊ ㄒㄩㄣˊ", "raw": "vu;6vu4yxul4dk3u3g;4j;3t86vmp6", "expected": "詳細資料可以上網查詢"}
+{"case_id": "sentence-28", "domain": "公共資訊", "mode": "zh", "reading": "ㄇㄣˊ ㄓㄣˇ ㄕˊ ㄐㄧㄢ ㄧˇ ㄍㄨㄥ ㄍㄠˋ ㄨㄟˊ ㄓㄨㄣˇ", "raw": "ap65p3g6ru0u3ej/el4jo65jp3", "expected": "門診時間以公告為準"}
+{"case_id": "sentence-29", "domain": "公共資訊", "mode": "zh", "reading": "ㄉㄚˋ ㄩˇ ㄗㄠˋ ㄔㄥˊ ㄅㄨˋ ㄈㄣˋ ㄉㄠˋ ㄌㄨˋ ㄐㄧ ㄕㄨㄟˇ", "raw": "284m3yl4t/61j4zp42l4xj4rugjo3", "expected": "大雨造成部分道路積水"}
+{"case_id": "sentence-30", "domain": "公共資訊", "mode": "zh", "reading": "ㄕㄣ ㄑㄧㄥˇ ㄖㄣˊ ㄒㄩ ㄈㄨˋ ㄕㄤˋ ㄕㄣ ㄈㄣˋ ㄓㄥˋ ㄇㄧㄥˊ", "raw": "gpfu/3bp6vmzj4g;4gpzp45/4au/6", "expected": "申請人需附上身分證明"}
+{"case_id": "sentence-31", "domain": "中英混打", "mode": "mixed", "reading": "ㄑㄧㄥˇ ㄩㄥˋ pdf ㄎㄞ ㄑㄧˇ ㄈㄨˋ ㄐㄧㄢˋ", "raw": "fu/3m/4pdfd9fu3zj4ru04", "expected": "請用 pdf 開啟附件"}
+{"case_id": "sentence-32", "domain": "中英混打", "mode": "mixed", "reading": "ㄙㄠˇ ㄇㄧㄠˊ qr code ㄎㄜˇ ㄧˇ ㄔㄚˊ ㄎㄢˋ ㄆㄧㄠˋ ㄑㄩㄢˋ", "raw": "nl3aul6qrcodedk3u3t86d04qul4fm04", "expected": "掃描 qr code 可以查看票券"}
+{"case_id": "sentence-33", "domain": "中英混打", "mode": "mixed", "reading": "ㄨㄛˇ ㄅㄚˇ github ㄌㄧㄢˊ ㄐㄧㄝˊ ㄊㄧㄝ ㄍㄟˇ ㄋㄧˇ", "raw": "ji3183githubxu06ru,6wu,eo3su3", "expected": "我把 github 連結貼給你"}
+{"case_id": "sentence-34", "domain": "中英混打", "mode": "mixed", "reading": "ㄅㄚˇ csv ㄏㄨㄟˋ ㄖㄨˋ excel ㄗㄞˋ ㄆㄞˊ ㄒㄩˋ", "raw": "183csvcjo4bj4excely94q96vm4", "expected": "把 csv 匯入 excel 再排序"}
+{"case_id": "sentence-35", "domain": "中英混打", "mode": "mixed", "reading": "ㄩㄥˋ iphone ㄆㄞ ㄓㄠˋ ㄗㄞˋ ㄔㄨㄢˊ ㄉㄠˋ ㄩㄣˊ ㄉㄨㄢ", "raw": "m/4iphoneq95l4y94tj062l4mp62j0", "expected": "用 iphone 拍照再傳到雲端"}
+{"case_id": "sentence-36", "domain": "中英混打", "mode": "mixed", "reading": "ㄓㄜˋ ㄍㄜˋ api ㄎㄜˇ ㄧˇ ㄒㄧㄚˋ ㄗㄞˇ json ㄨㄣˊ ㄐㄧㄢˋ", "raw": "5k4ek4apidk3u3vu84y93jsonjp6ru04", "expected": "這個 api 可以下載 json 文件"}
+{"case_id": "sentence-37", "domain": "中英長段", "mode": "mixed", "reading": "ㄑㄧㄥˇ ㄩㄥˋ pdf ㄎㄞ ㄑㄧˇ ㄈㄨˋ ㄐㄧㄢˋ ㄙㄠˇ ㄇㄧㄠˊ qr code ㄎㄜˇ ㄧˇ ㄔㄚˊ ㄎㄢˋ ㄆㄧㄠˋ ㄑㄩㄢˋ ㄨㄛˇ ㄅㄚˇ github ㄌㄧㄢˊ ㄐㄧㄝˊ ㄊㄧㄝ ㄍㄟˇ ㄋㄧˇ ㄅㄚˇ csv ㄏㄨㄟˋ ㄖㄨˋ excel ㄗㄞˋ ㄆㄞˊ ㄒㄩˋ ㄩㄥˋ iphone ㄆㄞ ㄓㄠˋ ㄗㄞˋ ㄔㄨㄢˊ ㄉㄠˋ ㄩㄣˊ ㄉㄨㄢ", "raw": "fu/3m/4pdfd9fu3zj4ru04nl3aul6qrcodedk3u3t86d04qul4fm04ji3183githubxu06ru,6wu,eo3su3183csvcjo4bj4excely94q96vm4m/4iphoneq95l4y94tj062l4mp62j0", "expected": "請用 pdf 開啟附件掃描 qr code 可以查看票券我把 github 連結貼給你把 csv 匯入 excel 再排序用 iphone 拍照再傳到雲端"}
+{"case_id": "sentence-38", "domain": "中英長段", "mode": "mixed", "reading": "ㄓㄜˋ ㄍㄜˋ api ㄎㄜˇ ㄧˇ ㄒㄧㄚˋ ㄗㄞˇ json ㄨㄣˊ ㄐㄧㄢˋ ㄨㄛˇ ㄅㄚˇ github ㄌㄧㄢˊ ㄐㄧㄝˊ ㄊㄧㄝ ㄍㄟˇ ㄋㄧˇ ㄅㄚˇ csv ㄏㄨㄟˋ ㄖㄨˋ excel ㄗㄞˋ ㄆㄞˊ ㄒㄩˋ ㄩㄥˋ iphone ㄆㄞ ㄓㄠˋ ㄗㄞˋ ㄔㄨㄢˊ ㄉㄠˋ ㄩㄣˊ ㄉㄨㄢ ㄙㄠˇ ㄇㄧㄠˊ qr code ㄎㄜˇ ㄧˇ ㄔㄚˊ ㄎㄢˋ ㄆㄧㄠˋ ㄑㄩㄢˋ", "raw": "5k4ek4apidk3u3vu84y93jsonjp6ru04ji3183githubxu06ru,6wu,eo3su3183csvcjo4bj4excely94q96vm4m/4iphoneq95l4y94tj062l4mp62j0nl3aul6qrcodedk3u3t86d04qul4fm04", "expected": "這個 api 可以下載 json 文件我把 github 連結貼給你把 csv 匯入 excel 再排序用 iphone 拍照再傳到雲端掃描 qr code 可以查看票券"}
+{"case_id": "sentence-39", "split": "holdout", "domain": "日常", "mode": "zh", "reading": "ㄉㄚˋ ㄐㄧㄚ ㄇㄧㄥˊ ㄊㄧㄢ ㄗㄞˋ ㄇㄣˊ ㄎㄡˇ ㄐㄧˊ ㄏㄜˊ", "raw": "284ru8au/6wu0y94ap6d.3ru6ck6", "expected": "大家明天在門口集合"}
+{"case_id": "sentence-40", "split": "holdout", "domain": "日常", "mode": "zh", "reading": "ㄐㄧˋ ㄉㄜ˙ ㄕㄨㄣˋ ㄕㄡˇ ㄅㄚˇ ㄉㄥ ㄍㄨㄢ ㄉㄧㄠˋ", "raw": "ru42k7gjp4g.31832/ej02ul4", "expected": "記得順手把燈關掉"}
+{"case_id": "sentence-41", "split": "holdout", "domain": "工作", "mode": "zh", "reading": "ㄉㄥˇ ㄗ ㄌㄧㄠˋ ㄅㄟˋ ㄑㄧˊ ㄗㄞˋ ㄐㄧˋ ㄔㄨ", "raw": "2/3yxul41o4fu6y94ru4tj", "expected": "等資料備齊再寄出"}
+{"case_id": "sentence-42", "split": "holdout", "domain": "工作", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄒㄧㄢ ㄑㄩㄝˋ ㄖㄣˋ ㄒㄧㄚˋ ㄓㄡ ㄉㄜ˙ ㄐㄧㄠ ㄑㄧˊ", "raw": "fu/3vu0fm,4bp4vu845.2k7rulfu6", "expected": "請先確認下週的交期"}
+{"case_id": "sentence-43", "split": "holdout", "domain": "交通", "mode": "zh", "reading": "ㄕ ㄍㄨㄥ ㄑㄧˊ ㄐㄧㄢ ㄑㄧㄥˇ ㄍㄞˇ ㄉㄠˋ", "raw": "gej/fu6ru0fu/3e932l4", "expected": "施工期間請改道"}
+{"case_id": "sentence-44", "split": "holdout", "domain": "交通", "mode": "zh", "reading": "ㄒㄧㄥˊ ㄌㄧˇ ㄑㄧㄥˇ ㄈㄤˋ ㄗㄞˋ ㄗㄨㄛˋ ㄨㄟˋ ㄒㄧㄚˋ ㄈㄤ", "raw": "vu/6xu3fu/3z;4y94yji4jo4vu84z;", "expected": "行李請放在座位下方"}
+{"case_id": "sentence-45", "split": "holdout", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄉㄨˊ ㄨㄢˊ ㄧˇ ㄏㄡˋ ㄒㄧㄝˇ ㄒㄧㄚˋ ㄒㄧㄣ ㄉㄜˊ", "raw": "2j6j06u3c.4vu,3vu84vup2k6", "expected": "讀完以後寫下心得"}
+{"case_id": "sentence-46", "split": "holdout", "domain": "閱讀與校園", "mode": "zh", "reading": "ㄎㄠˇ ㄕˋ ㄕˊ ㄐㄧㄢ ㄑㄧㄥˇ ㄎㄢˋ ㄍㄨㄥ ㄍㄠˋ", "raw": "dl3g4g6ru0fu/3d04ej/el4", "expected": "考試時間請看公告"}
+{"case_id": "sentence-47", "split": "holdout", "domain": "公共資訊", "mode": "zh", "reading": "ㄅㄠˋ ㄇㄧㄥˊ ㄗ ㄌㄧㄠˋ ㄧˇ ㄐㄧㄥ ㄙㄨㄥˋ ㄔㄨ", "raw": "1l4au/6yxul4u3ru/nj/4tj", "expected": "報名資料已經送出"}
+{"case_id": "sentence-48", "split": "holdout", "domain": "公共資訊", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄧ ㄒㄧㄢˋ ㄔㄤˇ ㄓˇ ㄕˋ ㄆㄞˊ ㄉㄨㄟˋ", "raw": "fu/3uvu04t;353g4q962jo4", "expected": "請依現場指示排隊"}
+{"case_id": "sentence-49", "split": "holdout", "domain": "中英混打", "mode": "mixed", "reading": "ㄩㄥˋ usb ㄅㄟˋ ㄈㄣˋ ㄒㄧㄤˋ ㄆㄧㄢˋ", "raw": "m/4usb1o4zp4vu;4qu04", "expected": "用 usb 備份相片"}
+{"case_id": "sentence-50", "split": "holdout", "domain": "中英混打", "mode": "mixed", "reading": "ㄓㄜˋ ㄍㄜˋ app ㄋㄥˊ ㄔㄚˊ ㄎㄢˋ ㄍㄨㄥ ㄔㄜ ㄕˊ ㄎㄜˋ ㄅㄧㄠˇ", "raw": "5k4ek4apps/6t86d04ej/tkg6dk41ul3", "expected": "這個 app 能查看公車時刻表"}
+{"case_id": "sentence-51", "split": "extension", "domain": "居家設備", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄅㄚˇ ㄌㄥˇ ㄑㄧˋ ㄍㄨㄢ ㄉㄧㄠˋ", "raw": "fu/3183x/3fu4ej02ul4", "expected": "請把冷氣關掉"}
+{"case_id": "sentence-52", "split": "extension", "domain": "居家設備", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄐㄧㄤ ㄉㄧㄢˋ ㄩㄢˊ ㄒㄧㄢˋ ㄕㄡ ㄏㄠˇ", "raw": "fu/3ru;2u04m06vu04g.cl3", "expected": "請將電源線收好"}
+{"case_id": "sentence-53", "split": "extension", "domain": "居家設備", "mode": "zh", "reading": "ㄅㄚˇ ㄨㄞˋ ㄊㄠˋ ㄍㄨㄚˋ ㄗㄞˋ ㄇㄣˊ ㄏㄡˋ", "raw": "183j94wl4ej84y94ap6c.4", "expected": "把外套掛在門後"}
+{"case_id": "sentence-54", "split": "extension", "domain": "居家設備", "mode": "zh", "reading": "ㄅㄚˇ ㄋㄚˋ ㄓㄢˇ ㄉㄥ ㄏㄨㄢˋ ㄉㄧㄠˋ", "raw": "183s845032/cj042ul4", "expected": "把那盞燈換掉"}
+{"case_id": "sentence-55", "split": "extension", "domain": "活動通知", "mode": "zh", "reading": "ㄑㄧㄥˇ ㄢˋ ㄓˇ ㄕˋ ㄨㄢˊ ㄔㄥˊ ㄅㄠˋ ㄇㄧㄥˊ", "raw": "fu/30453g4j06t/61l4au/6", "expected": "請按指示完成報名"}
+{"case_id": "sentence-56", "split": "extension", "domain": "活動通知", "mode": "zh", "reading": "ㄒㄧㄥ ㄑㄧˊ ㄨˇ ㄒㄧㄚˋ ㄨˇ ㄎㄞ ㄈㄤˋ ㄘㄢ ㄍㄨㄢ", "raw": "vu/fu6j3vu84j3d9z;4h0ej0", "expected": "星期五下午開放參觀"}
+{"case_id": "sentence-57", "split": "extension", "domain": "活動通知", "mode": "zh", "reading": "ㄉㄧㄢˋ ㄊㄧ ㄍㄨˋ ㄓㄤˋ ㄑㄧㄥˇ ㄍㄞˇ ㄗㄡˇ ㄌㄡˊ ㄊㄧ", "raw": "2u04wuej45;4fu/3e93y.3x.6wu", "expected": "電梯故障請改走樓梯"}
+{"case_id": "sentence-58", "split": "extension", "domain": "活動通知", "mode": "zh", "reading": "ㄔㄨ ㄎㄡˇ ㄆㄤˊ ㄧㄡˇ ㄒㄧㄣ ㄉㄜ˙ ㄓˇ ㄕˋ ㄆㄞˊ", "raw": "tjd.3q;6u.3vup2k753g4q96", "expected": "出口旁有新的指示牌"}
+{"case_id": "sentence-59", "split": "extension", "domain": "行政與檔案", "mode": "zh", "reading": "ㄏㄨㄟˋ ㄧˋ ㄐㄧㄝˊ ㄕㄨˋ ㄏㄡˋ ㄗㄞˋ ㄐㄧˋ ㄔㄨ ㄐㄧˋ ㄌㄨˋ", "raw": "cjo4u4ru,6gj4c.4y94ru4tjru4xj4", "expected": "會議結束後再寄出紀錄"}
+{"case_id": "sentence-60", "split": "extension", "domain": "行政與檔案", "mode": "zh", "reading": "ㄨㄛˇ ㄇㄣ˙ ㄧˇ ㄐㄧㄥ ㄕㄡ ㄉㄠˋ ㄊㄨㄥ ㄓ", "raw": "ji3ap7u3ru/g.2l4wj/5", "expected": "我們已經收到通知"}
+{"case_id": "sentence-61", "split": "extension", "domain": "行政與檔案", "mode": "zh", "reading": "ㄈㄨˋ ㄐㄧㄢˋ ㄓㄨㄥ ㄧㄡˇ ㄙㄢ ㄓㄤ ㄓㄠˋ ㄆㄧㄢˋ", "raw": "zj4ru045j/u.3n05;5l4qu04", "expected": "附件中有三張照片"}
+{"case_id": "sentence-62", "split": "extension", "domain": "行政與檔案", "mode": "zh", "reading": "ㄓㄜˋ ㄉㄨㄢˋ ㄧㄥˇ ㄆㄧㄢˋ ㄒㄩ ㄧㄠˋ ㄗˋ ㄇㄨˋ", "raw": "5k42j04u/3qu04vmul4y4aj4", "expected": "這段影片需要字幕"}
+{"case_id": "sentence-63", "split": "extension", "domain": "設備與檔案混打", "mode": "mixed", "reading": "ㄑㄧㄥˇ ㄅㄚˇ csv ㄉㄤˇ ㄐㄧㄠ ㄍㄟˇ ㄊㄨㄥˊ ㄕˋ", "raw": "fu/3183csv2;3ruleo3wj/6g4", "expected": "請把 csv 檔交給同事"}
+{"case_id": "sentence-64", "split": "extension", "domain": "設備與檔案混打", "mode": "mixed", "reading": "ㄩㄥˋ wifi ㄌㄧㄢˊ ㄐㄧㄝ ㄊㄡˊ ㄧㄥˇ ㄐㄧ", "raw": "m/4wifixu06ru,w.6u/3ru", "expected": "用 wifi 連接投影機"}
+{"case_id": "sentence-65", "split": "extension", "domain": "設備與檔案混打", "mode": "mixed", "reading": "api ㄨㄣˊ ㄐㄧㄢˋ ㄓㄨㄥ ㄉㄜ˙ ㄈㄢˋ ㄌㄧˋ ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄓˊ ㄒㄧㄥˊ", "raw": "apijp6ru045j/2k7z04xu4dk3u356ru,56vu/6", "expected": "api 文件中的範例可以直接執行"}
+{"case_id": "sentence-66", "split": "extension", "domain": "設備與檔案混打", "mode": "mixed", "reading": "ㄓㄜˋ ㄓㄤ qr code ㄎㄜˇ ㄧˇ ㄩㄥˋ ㄕㄡˇ ㄐㄧ ㄙㄠˇ ㄇㄧㄠˊ", "raw": "5k45;qrcodedk3u3m/4g.3runl3aul6", "expected": "這張 qr code 可以用手機掃描"}

@@ -43,6 +43,7 @@ extension SessionCtl {
         guard hasComposition else { return }
         lastCommitReason = reason
         guard let input = client as? IMKTextInput else { return }
+        vocabularySelectionAnchor = nil
         completePendingRecognition()
         finalizePendingReadingForCommit()
         let snap = snapshot()
@@ -96,7 +97,7 @@ extension SessionCtl {
     /// Unified entry point: lock the chosen candidate, optionally advance cursor to next segment.
     /// Returns `.confirmedAndReachedEnd` when advance moves past the last segment (caller should auto-commit).
     @discardableResult
-    func applyCandidateSelection(index: Int, advance: Bool) -> CandidateConfirmResult {
+    func applyCandidateSelection(index: Int, advance: Bool, learnSelection: Bool = true) -> CandidateConfirmResult {
         let snap = snapshot()
         let candidates = snap.candidateEntries.map(\.text)
         guard snap.candidateEntries.indices.contains(index),
@@ -175,18 +176,20 @@ extension SessionCtl {
         let overrideTrace = state.segmentOverrides.map { "\($0.key.start):\($0.key.length):\($0.key.reading)=\($0.value)" }.sorted().joined(separator: "|")
         let segmentTrace = updatedSnap.displayedSegments.map { "\($0.start):\($0.length):\($0.reading)=\($0.value)" }.joined(separator: " || ")
         appendFocusedTrace("commitCandidate.after advance=\(advance) reachedEnd=\(reachedEnd) overrides=\(overrideTrace) segments=\(segmentTrace)")
-        logUserSelection(
-            allReadings: selectionReadings,
-            entry: entry,
-            candidates: candidates,
-            candidateEntries: selectionEntries,
-            displayedSegments: selectionSegments,
-            compositionText: selectionText,
-            chosenIndex: index,
-            chosen: chosen
-        )
-        UserFrequencyStore.record(languageID: entry.languageID,
-            reading: entry.replacementReadings?.joined() ?? entry.replacementKey.reading, surface: chosen)
+        if learnSelection {
+            logUserSelection(
+                allReadings: selectionReadings,
+                entry: entry,
+                candidates: candidates,
+                candidateEntries: selectionEntries,
+                displayedSegments: selectionSegments,
+                compositionText: selectionText,
+                chosenIndex: index,
+                chosen: chosen
+            )
+            UserFrequencyStore.record(languageID: entry.languageID,
+                reading: entry.replacementReadings?.joined() ?? entry.replacementKey.reading, surface: chosen)
+        }
         selectedCandidateIndex = 0
         candidateMode = false
         return reachedEnd ? .confirmedAndReachedEnd : .confirmed

@@ -282,8 +282,10 @@ struct PredictionSnapshot {
         focus: ComposedSegment,
         baseSegments: [ComposedSegment]
     ) -> [ComposedSegment] {
-        if entry.replacementReadings != nil {
-            let key = entry.replacementKey
+        let key = entry.replacementKey
+        let spansMultipleSegments = key.start == focus.start && key.length == focus.length
+            && !baseSegments.contains { $0.start == key.start && $0.length == key.length }
+        if entry.replacementReadings != nil || spansMultipleSegments {
             let range = key.start..<(key.start + key.length)
             // 預覽沿用原座標，確認時才同步重排讀音與後方鎖定。
             var replacement = ComposedSegment(languageID: entry.languageID, reading: key.reading,

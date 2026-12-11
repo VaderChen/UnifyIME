@@ -11,6 +11,8 @@ extension SessionCtl {
 
     override func activateServer(_ client: Any!) {
         shiftLanguageGesture.reset()
+        lastCandidateNumberKeyCode = nil
+        vocabularySelectionAnchor = nil
 
         traceState("activateServer.before")
         appendRuntimeTrace("activateServer client=\(String(describing: client))")
@@ -60,13 +62,93 @@ extension SessionCtl {
             updateMarkedText(client)
             return
         }
-        if candidateMode {
+        if candidateMode || vocabularySelectionAnchor != nil {
             updateMarkedText(client)
             return
         }
         finalizePendingReadingForCommit()
         lastCommitReason = "commitComposition"
         commitCurrentComposition(client, reason: "commitComposition")
+    }
+
+    private func moveCandidateHighlight(by direction: Int, client: Any!) {
+        completePendingRecognition()
+        let wasOpen = basicCandidateWindowRequested
+        let completesReading = !wasOpen && !currentReading.isEmpty
+        if completesReading {
+            pushCompositionUndoSnapshot()
+            finalizePendingReadingForCommit()
+        }
+        let snap = snapshot()
+        let count = snap.candidateEntries.count
+        guard count > 0 else { return }
+        suppressCommitUntil = Date().addingTimeInterval(0.5)
+        candidateMode = true
+        basicCandidateWindowRequested = true
+        if completesReading { candidateUI.restoresPendingReadingOnCancel = true }
+        let index = wasOpen ? (snap.selectedCandidateIndex + direction + count) % count : 0
+        setSelectedCandidateIndexDirectly(index)
+        updateMarkedText(client)
+    }
+
+    private func turnCandidatePage(by direction: Int, client: Any!) -> Bool {
+        guard basicCandidateWindowRequested else { return false }
+        let snap = snapshot()
+        guard !snap.candidateEntries.isEmpty else { return true }
+        let index = snap.selectedCandidateIndex
+        let lastPage = (snap.candidateEntries.count - 1) / candidatePageSize
+        let page = min(max(index / candidatePageSize + direction, 0), lastPage)
+        if page != index / candidatePageSize {
+            setSelectedCandidateIndexDirectly(page * candidatePageSize)
+            suppressCommitUntil = Date().addingTimeInterval(0.5)
+            updateMarkedText(client)
+        }
+        return true
+    }
+
+    private func handleCompositionEscape(client: Any!) {
+        if let anchor = vocabularySelectionAnchor {
+            vocabularySelectionAnchor = nil
+            moveVocabularySelectionCursor(to: anchor)
+            updateMarkedText(client)
+            return
+        }
+        if basicCandidateWindowRequested {
+            if candidateUI.restoresPendingReadingOnCancel, restorePreviousCompositionStep(client: client) {
+                return
+            }
+            basicCandidateWindowRequested = false
+            candidateMode = false
+            setSelectedCandidateIndexDirectly(0)
+            clearPreviewSegmentOverrides()
+            suppressCommitUntil = .distantPast
+            updateMarkedText(client)
+        } else {
+            _ = restorePreviousCompositionStep(client: client)
+        }
+    }
+
+    private func confirmCandidateFromPanel(index: Int, client: Any!) {
+        pushCompositionUndoSnapshot()
+        if applyCandidateSelection(index: index, advance: false) != .failed {
+            basicCandidateWindowRequested = false
+        }
+        updateMarkedText(client)
+    }
+
+    private func handleCompositionReturn(client: Any!, reason: String) {
+        completePendingRecognition()
+        if vocabularySelectionAnchor != nil {
+            saveVocabularySelection(client)
+            return
+        }
+        if basicCandidateWindowRequested {
+            confirmCandidateFromPanel(index: snapshot().selectedCandidateIndex, client: client)
+            return
+        }
+        finalizePendingReadingForCommit()
+        lastCommitReason = reason
+        commitCurrentComposition(client, reason: reason)
     }
 
     @objc(didCommandBySelector:client:)
@@ -80,52 +162,40 @@ extension SessionCtl {
         guard hasComposition else { return false }
 
         switch selector {
+        case #selector(NSResponder.moveLeftAndModifySelection(_:)):
+            return extendVocabularySelection(towardEnd: false, boundary: false, client: client)
+        case #selector(NSResponder.moveRightAndModifySelection(_:)):
+            return extendVocabularySelection(towardEnd: true, boundary: false, client: client)
+        case #selector(NSResponder.moveToBeginningOfLineAndModifySelection(_:)),
+             #selector(NSResponder.moveToBeginningOfDocumentAndModifySelection(_:)):
+            return extendVocabularySelection(towardEnd: false, boundary: true, client: client)
+        case #selector(NSResponder.moveToEndOfLineAndModifySelection(_:)),
+             #selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)):
+            return extendVocabularySelection(towardEnd: true, boundary: true, client: client)
         case #selector(NSResponder.moveUp(_:)):
-            completePendingRecognition()
-            if !currentReading.isEmpty { finalizePendingReadingForCommit() }
-            guard !activeCandidates.isEmpty else { return true }
-            pushCompositionUndoSnapshot()
-            suppressCommitUntil = Date().addingTimeInterval(0.5)
-            let wasCandidateMode = candidateMode
-            candidateMode = true
-            let wasWindowRequested = basicCandidateWindowRequested
-            basicCandidateWindowRequested = true
-            if wasWindowRequested && wasCandidateMode {
-                setSelectedCandidateIndexDirectly(selectedCandidateIndex > 0 ? (selectedCandidateIndex - 1) : (activeCandidates.count - 1))
-            } else {
-                setSelectedCandidateIndexDirectly(0)
-            }
-            updateMarkedText(client)
+            vocabularySelectionAnchor = nil
+            moveCandidateHighlight(by: -1, client: client)
             return true
         case #selector(NSResponder.moveDown(_:)):
-            completePendingRecognition()
-            if !currentReading.isEmpty { finalizePendingReadingForCommit() }
-            guard !activeCandidates.isEmpty else { return true }
-            pushCompositionUndoSnapshot()
-            suppressCommitUntil = Date().addingTimeInterval(0.5)
-            let wasCandidateMode = candidateMode
-            candidateMode = true
-            let wasWindowRequested = basicCandidateWindowRequested
-            basicCandidateWindowRequested = true
-            if wasWindowRequested && wasCandidateMode {
-                setSelectedCandidateIndexDirectly((selectedCandidateIndex + 1) % activeCandidates.count)
-            } else {
-                setSelectedCandidateIndexDirectly(0)
-            }
-            updateMarkedText(client)
+            vocabularySelectionAnchor = nil
+            moveCandidateHighlight(by: 1, client: client)
             return true
-        case #selector(NSResponder.moveLeft(_:)):
-            return false
-        case #selector(NSResponder.moveRight(_:)):
-            return false
+        case #selector(NSResponder.insertTab(_:)):
+            return turnCandidatePage(by: 1, client: client)
+        case #selector(NSResponder.insertBacktab(_:)):
+            return turnCandidatePage(by: -1, client: client)
+        case #selector(NSResponder.pageUp(_:)):
+            return turnCandidatePage(by: -1, client: client)
+        case #selector(NSResponder.pageDown(_:)):
+            return turnCandidatePage(by: 1, client: client)
+        case #selector(NSResponder.cancelOperation(_:)):
+            handleCompositionEscape(client: client)
+            return true
         case #selector(NSResponder.insertNewline(_:)):
-            completePendingRecognition()
-            basicCandidateWindowRequested = false
-            finalizePendingReadingForCommit()
-            lastCommitReason = "didCommand(insertNewline:)"
-            commitCurrentComposition(client, reason: "didCommand(insertNewline:)")
+            handleCompositionReturn(client: client, reason: "didCommand(insertNewline:)")
             return true
         case #selector(NSResponder.deleteForward(_:)):
+            vocabularySelectionAnchor = nil
             pushCompositionUndoSnapshot()
             completePendingRecognition()
             basicCandidateWindowRequested = false
@@ -175,6 +245,8 @@ extension SessionCtl {
             return false
         }
         guard event.type == .keyDown else { return false }
+        if event.isARepeat, lastCandidateNumberKeyCode == event.keyCode { return true }
+        lastCandidateNumberKeyCode = nil
         InputLanguageCaretIndicator.shared.hide()
         // characters 與 charactersIgnoringModifiers 僅能用於文字按鍵事件。
         // flagsChanged 必須先處理完，連診斷紀錄也不能提前讀取這些欄位。
@@ -210,6 +282,19 @@ extension SessionCtl {
             if hasComposition { commitCurrentComposition(client, reason: "applicationShortcut") }
             return false
         }
+        if hasComposition, modifiers.contains(.shift), !modifiers.contains(.capsLock) {
+            switch event.keyCode {
+            case UInt16(kVK_LeftArrow): return extendVocabularySelection(towardEnd: false, boundary: false, client: client)
+            case UInt16(kVK_RightArrow): return extendVocabularySelection(towardEnd: true, boundary: false, client: client)
+            case UInt16(kVK_Home): return extendVocabularySelection(towardEnd: false, boundary: true, client: client)
+            case UInt16(kVK_End): return extendVocabularySelection(towardEnd: true, boundary: true, client: client)
+            default: break
+            }
+        }
+        if ![kVK_Escape, kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)) {
+            vocabularySelectionAnchor = nil
+        }
+
         if !hasComposition && (modifiers.contains(.numericPad) || isControlLetterHotKey) {
             return false
         }
@@ -236,6 +321,18 @@ extension SessionCtl {
             return true
         }
 
+        if basicCandidateWindowRequested, !modifiers.contains(.shift),
+           rawChars.utf8.count == 1, let digit = rawChars.utf8.first, (49...57).contains(digit) {
+            lastCandidateNumberKeyCode = event.keyCode
+            let snap = snapshot()
+            let offset = Int(digit - 49)
+            let index = snap.selectedCandidateIndex / candidatePageSize * candidatePageSize + offset
+            if offset < candidatePageSize, snap.candidateEntries.indices.contains(index) {
+                confirmCandidateFromPanel(index: index, client: client)
+            }
+            return true
+        }
+
         if handleNumericPadInput(event, client: client) {
             return true
         }
@@ -244,7 +341,7 @@ extension SessionCtl {
         case 53:
             traceState("escape.before")
             guard hasComposition else { return false }
-            _ = restorePreviousCompositionStep(client: client)
+            handleCompositionEscape(client: client)
             traceState("escape.after")
             return true
         case 115, 119, 123, 124:
@@ -276,45 +373,20 @@ extension SessionCtl {
                 return true
             }
             return false
-        case 126:
+        case kVK_Tab:
+            return turnCandidatePage(by: modifiers.contains(.shift) ? -1 : 1, client: client)
+        case 116:
+            return turnCandidatePage(by: -1, client: client)
+        case 121:
+            return turnCandidatePage(by: 1, client: client)
+        case 126, 125:
             guard hasComposition else { return false }
-            completePendingRecognition()
-            if !currentReading.isEmpty { finalizePendingReadingForCommit() }
-            guard !activeCandidates.isEmpty else { return true }
-            pushCompositionUndoSnapshot()
-            suppressCommitUntil = Date().addingTimeInterval(0.5)
-            let wasCandidateMode = candidateMode
-            candidateMode = true
-            let wasWindowRequested = basicCandidateWindowRequested
-            basicCandidateWindowRequested = true
-            if wasWindowRequested && wasCandidateMode {
-                setSelectedCandidateIndexDirectly(selectedCandidateIndex > 0 ? (selectedCandidateIndex - 1) : (activeCandidates.count - 1))
-            } else {
-                setSelectedCandidateIndexDirectly(0)
-            }
-            updateMarkedText(client)
-            return true
-        case 125:
-            guard hasComposition else { return false }
-            completePendingRecognition()
-            if !currentReading.isEmpty { finalizePendingReadingForCommit() }
-            guard !activeCandidates.isEmpty else { return true }
-            pushCompositionUndoSnapshot()
-            suppressCommitUntil = Date().addingTimeInterval(0.5)
-            let wasCandidateMode = candidateMode
-            candidateMode = true
-            let wasWindowRequested = basicCandidateWindowRequested
-            basicCandidateWindowRequested = true
-            if wasWindowRequested && wasCandidateMode {
-                setSelectedCandidateIndexDirectly((selectedCandidateIndex + 1) % activeCandidates.count)
-            } else {
-                setSelectedCandidateIndexDirectly(0)
-            }
-            updateMarkedText(client)
+            moveCandidateHighlight(by: event.keyCode == 126 ? -1 : 1, client: client)
             return true
         case 49:
             guard hasComposition else { return false }
             pushCompositionUndoSnapshot()
+            let wasPanelOpen = basicCandidateWindowRequested
             basicCandidateWindowRequested = false
             if !currentReading.isEmpty {
                 // Space is an explicit boundary. Replay immediately so
@@ -334,8 +406,8 @@ extension SessionCtl {
             } else {
                 // No pending reading → confirm current segment's top candidate and advance.
                 completePendingRecognition()
-                let confirmIndex = selectedCandidateIndex
-                let result = applyCandidateSelection(index: confirmIndex, advance: true)
+                let result = applyCandidateSelection(index: snapshot().selectedCandidateIndex,
+                    advance: true, learnSelection: wasPanelOpen)
                 if result == .confirmedAndReachedEnd {
                     lastCommitReason = "handle(space-reachedEnd)"
                     commitCurrentComposition(client, reason: lastCommitReason)
@@ -350,23 +422,7 @@ extension SessionCtl {
             return true
         case 36, 76:
             guard hasComposition else { return false }
-            completePendingRecognition()
-            if basicCandidateWindowRequested && !activeCandidates.isEmpty {
-                pushCompositionUndoSnapshot()
-                let result = applyCandidateSelection(index: selectedCandidateIndex, advance: false)
-                guard result != .failed else {
-                    updateMarkedText(client)
-                    return true
-                }
-                candidateMode = false
-                basicCandidateWindowRequested = false
-                updateMarkedText(client)
-                return true
-            }
-            basicCandidateWindowRequested = false
-            finalizePendingReadingForCommit()
-            lastCommitReason = "handle(enter)"
-            commitCurrentComposition(client, reason: "handle(enter)")
+            handleCompositionReturn(client: client, reason: "handle(enter)")
             return true
         case 51:
             guard hasComposition else { return false }

@@ -19,6 +19,8 @@ enum ChineseUsageContext {
         var tags: [String: Substring] = [:]
         var profiles: [String: Profile] = [:]
         var compounds: [String: Int] = [:]
+        var menuFrequencyScores: [String: Double] = [:]
+        var localRoles: [SyntaxContext: Int] = [:]
     }
 
     private static let index: Index = {
@@ -39,6 +41,12 @@ enum ChineseUsageContext {
             let word = String(fields[0])
             if word.hasPrefix("@"), fields.count == 4, let count = Int(fields[3]) {
                 result.observations[SyntaxContext(word: String(word.dropFirst()), left: fields[1], right: fields[2])] = count
+            } else if word.hasPrefix("$"), let count = Int(fields[1]) {
+                if count > 0 {
+                    result.menuFrequencyScores[String(word.dropFirst())] = min(125, 24 * log1p(Double(count) / 20))
+                }
+            } else if word.hasPrefix("&"), fields.count == 4, let count = Int(fields[3]) {
+                result.localRoles[SyntaxContext(word: String(word.dropFirst()), left: fields[1], right: fields[2])] = count
             } else if word.hasPrefix("+"), let score = Int(fields[1]) {
                 result.compounds[String(word.dropFirst())] = score
             } else {
@@ -65,6 +73,27 @@ enum ChineseUsageContext {
         guard let first = text.first, text.count > 1, let tag = index.tags[String(first)],
               text.dropFirst().allSatisfy({ index.tags[String($0)] == tag }) else { return nil }
         return tag
+    }
+
+    static func menuFrequencyBonus(for surface: String) -> Double {
+        index.menuFrequencyScores[surface] ?? 0
+    }
+
+    private static let contentRoles: Set<Substring> = ["NOUN", "VERB", "ADJ"]
+
+    static func contextualRoleBonus(for word: String, relativeTo reference: String,
+                                    left: String?, right: String?) -> Double {
+        guard let left, let right, let role = index.tags[word], let referenceRole = index.tags[reference],
+              role != referenceRole, contentRoles.contains(role), contentRoles.contains(referenceRole) else { return 0 }
+        // 助詞與其他功能字仍由本來的雙側語法判斷。
+        let rightTag = neighborTag(right)
+        let tag: Substring = rightTag ?? "*"
+        let count = index.localRoles[SyntaxContext(word: left, left: role, right: tag)] ?? 0
+        let baseline = index.localRoles[SyntaxContext(word: left, left: referenceRole, right: tag)] ?? 0
+        // 右詞性未知時，需要更充足的左詞觀測才套用回退。
+        let ratio = Double(count + 1) / Double(baseline + 1)
+        guard count >= (rightTag == nil ? 12 : 8), ratio >= (rightTag == nil ? 2.5 : 3) else { return 0 }
+        return min(80, 44 * log(ratio))
     }
 
     static func isAttestedParticle(_ word: String, after left: String, before right: String) -> Bool {

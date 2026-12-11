@@ -47,26 +47,50 @@ enum PersonalVocabularyStore {
                 throw failure("同批不能重複修改同一詞彙。")
             }
         }
+        return try withFileLock {
+            var document = try read()
+            guard document.revision == revision else { throw failure("資料已更新，請重新查詢 revision 再修改。") }
+            let before = document
+            // 同批身分已驗證不重複，一次移除即可保留原本逐筆替換的最終順序。
+            document.entries.removeAll { identities.contains($0.reading + "\t" + $0.surface) }
+            for change in changes where !change.remove { document.entries.append(change.entry) }
+            guard document.entries.count <= 10_000 else { throw failure("個人詞彙上限為 10000 筆。") }
+            if !dryRun { try persist(&document) }
+            return (document, before)
+        }
+    }
+
+    /// 組字內的明確加詞保持既有同詞讀音的優先權設定。
+    static func addPhrase(_ entry: Entry) throws {
+        try validate(entry)
+        try withFileLock {
+            var document = try read()
+            if document.entries.contains(where: { $0.reading == entry.reading && $0.surface == entry.surface }) {
+                loadSnapshot()
+                return
+            }
+            guard document.entries.count < 10_000 else { throw failure("個人詞彙上限為 10000 筆。") }
+            document.entries.append(entry)
+            try persist(&document)
+        }
+    }
+
+    private static func withFileLock<T>(_ operation: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: fastChIMEDataDir, withIntermediateDirectories: true)
         let fd = open(url.path + ".lock", O_CREAT | O_RDWR | O_NOFOLLOW, mode_t(0o600))
         guard fd >= 0 else { throw failure("無法取得個人詞彙鎖。") }
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw failure("個人詞彙正在使用中。") }
         defer { flock(fd, LOCK_UN) }
-        var document = try read()
-        guard document.revision == revision else { throw failure("資料已更新，請重新查詢 revision 再修改。") }
-        let before = document
-        // 同批身分已驗證不重複，一次移除即可保留原本逐筆替換的最終順序。
-        document.entries.removeAll { identities.contains($0.reading + "\t" + $0.surface) }
-        for change in changes where !change.remove { document.entries.append(change.entry) }
-        guard document.entries.count <= 10_000 else { throw failure("個人詞彙上限為 10000 筆。") }
-        if dryRun { return (document, before) }
+        return try operation()
+    }
+
+    private static func persist(_ document: inout Document) throws {
         document.revision += 1
         let data = try JSONEncoder().encode(document)
         try data.write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         loadSnapshot()
-        return (document, before)
     }
     static func validate(_ entry: Entry) throws {
         guard (1...8).contains(entry.syllables.count), entry.surface.count == entry.syllables.count,

@@ -344,8 +344,9 @@ extension SessionCtl {
         guard currentReading.isEmpty, !allReadings.isEmpty,
               CompositionLanguageRegistry.targets.contains(where: { $0.id == "english-ime" }),
               CompositionLanguageRegistry.targets.contains(where: { $0.id == "bopomofo-zh-hant" }) else { return [] }
-        let sourceReadings = allReadings
-        let rawUnits = unifiedState().sourceInputs
+        let state = unifiedState()
+        let sourceReadings = state.allReadings
+        let rawUnits = state.sourceInputs
         let raw = rawUnits.joined()
         let activeStart = raw.count - rawInputBuffer.count
         let hasActiveRawMapping = activeStart >= 0 && raw.hasSuffix(rawInputBuffer)
@@ -354,9 +355,20 @@ extension SessionCtl {
         let focusIndices = currentCandidateCursorAlignment.readingIndices(
             insertionIndex: currentCompositionCursorIndex(), totalReadings: sourceReadings.count)
         var entries: [CandidateEntry] = []
-        let lexicon = Self.traditionalChineseProvider.lexicon
-        // 只枚舉游標附近既有詞段邊界，避免猜測英文或中文字內部的替換位置。
-        for first in segments.indices {
+        var wordEntries: [CandidateEntry] = []
+        var seen = Set<CandidateIdentity>()
+        let provider = Self.traditionalChineseProvider
+        let lexicon = provider.lexicon
+        let tokens = basicCandidateWindowRequested
+            ? sourceReadings.map { InputToken(languageID: provider.languageID, rawValue: $0) } : []
+        let phonetic = tokens.map { BopomofoOrderCorrection.normalize($0.rawValue) == $0.rawValue }
+        // 最長只取五個詞段，較早的起點不可能覆蓋目前的游標焦點。
+        let focusSegments = focusIndices.compactMap { index in
+            segments.firstIndex { $0.start <= index && index < $0.start + $0.length }
+        }
+        var starts = Set<Int>()
+        for index in focusSegments { starts.formUnion(max(0, index - 4)...index) }
+        for first in starts.sorted() {
             for last in first..<min(segments.count, first + 5) {
                 let start = segments[first].start
                 let end = segments[last].start + segments[last].length
@@ -367,6 +379,21 @@ extension SessionCtl {
                 guard !rawSlice.isEmpty, rawSlice.count <= 32 else { continue }
                 let key = CompositionSegmentKey(start: start, length: end - start,
                     reading: sourceReadings[start..<end].joined())
+                let span = CompositionInputSpan(start: offsets[start], end: offsets[end], input: rawSlice)
+                if !tokens.isEmpty, first != last, key.length <= 8,
+                   phonetic[start..<end].allSatisfy({ $0 }),
+                   !state.explicitLockedKeys.contains(where: { $0.start < end && start < $0.start + $0.length }) {
+                    // 保留跨越游標的已知精確詞，讓被拆開的常用整詞仍可一次選取。
+                    let words = provider.readingWalker.rankedCandidates(tokens, start: start, length: key.length,
+                        precedingValues: CandidateScoringInput.precedingValues(segments: segments, before: start),
+                        followingValue: CandidateScoringInput.followingValue(segments: segments, at: end),
+                        limit: 4, forMenu: true, allowToneCompletion: false)
+                    wordEntries += words.compactMap {
+                        guard $0.unit.surface != oldText else { return nil }
+                        return CandidateEntry(text: $0.unit.surface, languageID: provider.languageID,
+                            replacementKey: key, inputSpan: span)
+                    }
+                }
                 // 英文候選使用偵測到的原始範圍，不套用到另一個焦點詞段。
                 let matchingEnglish = hasActiveRawMapping ? detectedEnglishCandidates.filter {
                     $0.rawStart + activeStart == offsets[start] && $0.rawEnd + activeStart == offsets[end]
@@ -374,8 +401,8 @@ extension SessionCtl {
                 let english = matchingEnglish + EnglishIMEEngine.exactSurfaceCandidates(for: rawSlice)
                 for text in english where text != oldText {
                     let entry = CandidateEntry(text: text, languageID: "english-ime", replacementKey: key,
-                        replacementReadings: [rawSlice], sourceRawInput: rawSlice)
-                    if !entries.contains(entry) { entries.append(entry) }
+                        replacementReadings: [rawSlice], sourceRawInput: rawSlice, inputSpan: span)
+                    if seen.insert(entry.identity).inserted { entries.append(entry) }
                 }
                 // 將含英文的局部範圍交回中文引擎重切，支援語言交界更正。
                 guard sourceReadings[start..<end].contains(where: { reading in
@@ -390,16 +417,12 @@ extension SessionCtl {
                 let candidates = (lexicon.phraseCandidateMap[reading] ?? []) + (lexicon.commonCharacterMap[reading] ?? [])
                 for text in candidates.prefix(5) where text != oldText && LexiconStore.isDisplayableCandidate(text) {
                     let entry = CandidateEntry(text: text, languageID: Self.traditionalChineseProvider.languageID,
-                        replacementKey: key, replacementReadings: replacement, sourceRawInput: rawSlice)
-                    if !entries.contains(entry) { entries.append(entry) }
+                        replacementKey: key, replacementReadings: replacement, sourceRawInput: rawSlice, inputSpan: span)
+                    if seen.insert(entry.identity).inserted { entries.append(entry) }
                 }
             }
         }
-        return entries.map { entry in
-            var candidate = entry
-            candidate.inputSpan = unifiedState().inputSpan(for: entry.replacementKey)
-            return candidate
-        }
+        return wordEntries + entries
     }
 
     func candidateEntries(
@@ -407,7 +430,15 @@ extension SessionCtl {
     ) -> [CandidateEntry] {
         let entries = prediction.presentation.candidateEntries
         let alternatives = boundaryCandidateEntries(segments: prediction.presentation.baseSegments)
-        return CandidateListPolicy.merge([entries, alternatives], current: entries.first, limit: visibleCandidateLimit)
+        guard !alternatives.isEmpty else { return entries }
+        let current = entries.first
+        let preferred = Array(entries.lazy.filter { entry in
+            current?.languageID == "zh-Hant" && entry.languageID == current?.languageID
+                && entry.replacementKey == current?.replacementKey && entry.replacementReadings == nil
+                && !entry.isBopomofoLiteral && entry.identity != current?.identity
+        }.prefix(3))
+        return CandidateListPolicy.merge([entries, alternatives], current: current,
+            limit: visibleCandidateLimit, preferred: preferred)
     }
 
     func snapshot() -> PredictionSnapshot {

@@ -31,7 +31,8 @@ struct ReadingWalker {
 
     // 即時分詞直接消費邊，不建立只遍歷一次的完整候選邊陣列。
     private func forEachScoredEdge(_ tokens: [InputToken], start: Int, maxSpanLength: Int,
-                                  allowToneCompletion: Bool, visit: (ScoredEdge) -> Void) {
+                                  allowToneCompletion: Bool, bestPerSpan: Bool = false,
+                                  visit: (ScoredEdge) -> Void) {
         guard tokens.indices.contains(start), maxSpanLength > 0 else { return }
         var combined = ""
         var readings: [String] = []
@@ -46,7 +47,7 @@ struct ReadingWalker {
                 if length == 1 {
                     let recalled = lexicon.resolveCandidates(for: combined)
                     let segment = ComposedSegment(languageID: languageID, reading: combined,
-                        value: recalled.first ?? combined, start: start, length: 1, rawLength: rawLength(for: combined))
+                        value: recalled.first ?? combined, start: start, length: 1, rawLength: max(1, combined.count))
                     visit(ScoredEdge(segment: segment, score: -4000.0))
                 }
                 continue
@@ -55,19 +56,25 @@ struct ReadingWalker {
                 start: start, length: length, precedingValues: []) else { continue }
             let units = input.units
             let scores = pathRanker.scores(units: units, context: input.context)
-            let rawCount = rawLength(for: combined)
-            for (unit, score) in zip(units, scores) where score.isFinite {
+            let rawCount = max(1, combined.count)
+            func emit(_ unit: CandidateUnit, _ score: Double) {
                 let segment = ComposedSegment(languageID: languageID, reading: combined,
                     value: unit.surface, start: start, length: length, rawLength: rawCount)
                 visit(ScoredEdge(segment: segment, score: score))
             }
+            if bestPerSpan {
+                // 同起點、同跨度的候選共用後續路徑。只保留最高分，平手沿用詞庫原順序。
+                var best = -Double.infinity
+                var winner: Int?
+                for index in scores.indices where scores[index].isFinite && scores[index] > best {
+                    best = scores[index]
+                    winner = index
+                }
+                if let winner { emit(units[winner], best) }
+            } else {
+                for (unit, score) in zip(units, scores) where score.isFinite { emit(unit, score) }
+            }
         }
-    }
-
-    private func rawLength(for reading: String) -> Int {
-        languageID == "zh-Hant"
-            ? max(1, SessionCtl.keySequence(for: [reading]).replacingOccurrences(of: " ", with: "").count)
-            : max(1, reading.count)
     }
 
     func resolveWalk(_ tokens: [InputToken]) -> [ComposedSegment] {
@@ -81,7 +88,8 @@ struct ReadingWalker {
             for start in range.reversed() {
                 let local = start - range.lowerBound
                 forEachScoredEdge(tokens, start: start, maxSpanLength: range.upperBound - start,
-                                 allowToneCompletion: allowToneCompletion) { edge in
+                                 allowToneCompletion: allowToneCompletion,
+                                 bestPerSpan: !isRuntimeTraceEnabled) { edge in
                     let next = local + edge.segment.length
                     let score = edge.score + bestScores[next]
                     guard bestScores[next].isFinite else { return }
@@ -156,21 +164,26 @@ struct ReadingWalker {
     }
 
     func rankedCandidates(_ tokens: [InputToken], start: Int, length: Int,
-                          precedingValues: [String], followingValue: String? = nil, limit: Int) -> [RankedCandidate] {
-        guard let input = inputForSpan(tokens, start: start, length: length, precedingValues: precedingValues, followingValue: followingValue) else { return [] }
+                          precedingValues: [String], followingValue: String? = nil,
+                          limit: Int, forMenu: Bool = false, allowToneCompletion: Bool = true) -> [RankedCandidate] {
+        guard var input = inputForSpan(tokens, start: start, length: length, precedingValues: precedingValues,
+                                      followingValue: followingValue, allowToneCompletion: allowToneCompletion) else { return [] }
+        input.context.usesMenuFrequency = forMenu
         return ranker.ranked(units: input.units, context: input.context, limit: limit)
     }
 
     func inputForSpan(_ tokens: [InputToken], start: Int, length: Int,
-                      precedingValues: [String], followingValue: String? = nil) -> CandidateScoringInput? {
+                      precedingValues: [String], followingValue: String? = nil,
+                      allowToneCompletion: Bool = true) -> CandidateScoringInput? {
         guard start >= 0, length > 0, length <= 8, start <= tokens.count,
               length <= tokens.count - start else { return nil }
-        let matches = lexicon.compositionMatches(readings: tokens[start..<(start + length)].map(\.rawValue))
+        let matches = lexicon.compositionMatches(readings: tokens[start..<(start + length)].map(\.rawValue),
+                                                allowToneCompletion: allowToneCompletion)
         guard var input = CandidateScoringInput.make(matches: matches, tokens: tokens,
             start: start, length: length, precedingValues: precedingValues) else { return nil }
         input.context.followingValue = followingValue
+        input.context.referenceSurface = input.units.first?.surface
         if length == 1 {
-            input.context.referenceSurface = input.units.first?.surface
             // 無整詞的相鄰兩音節才使用獨立用字率；已有詞段尊重原詞頻。
             let before = precedingValues.last
             func isIsolatedHan(_ value: String?) -> Bool {

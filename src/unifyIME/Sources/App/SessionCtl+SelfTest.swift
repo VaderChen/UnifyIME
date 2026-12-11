@@ -124,7 +124,8 @@ extension SessionCtl {
 
     static func reverseReadings(for sentence: String, reverseMap: [String: [String]]) -> [String]? {
         struct ReverseChoice {
-            let readings: [String]
+            let reading: String
+            let end: Int
             let segmentCount: Int
             let preferenceScore: Int
         }
@@ -132,29 +133,31 @@ extension SessionCtl {
         let chars = Array(sentence)
         let count = chars.count
         var best: [ReverseChoice?] = Array(repeating: nil, count: count + 1)
-        best[count] = ReverseChoice(readings: [], segmentCount: 0, preferenceScore: 0)
+        best[count] = ReverseChoice(reading: "", end: count, segmentCount: 0, preferenceScore: 0)
 
-        for start in stride(from: count - 1, through: 0, by: -1) {
-            var choice: ReverseChoice? = nil
+        for start in chars.indices.reversed() {
+            var choice: ReverseChoice?
             for end in stride(from: count, through: start + 1, by: -1) {
+                guard let tail = best[end], tail.segmentCount + 1 <= (choice?.segmentCount ?? Int.max),
+                      let readings = reverseMap[String(chars[start..<end])] else { continue }
                 let text = String(chars[start..<end])
-                guard let readings = reverseMap[text], let tail = best[end] else { continue }
                 for reading in readings {
-                    let candidate = ReverseChoice(
-                        readings: [reading] + tail.readings,
-                        segmentCount: 1 + tail.segmentCount,
-                        preferenceScore: reverseReadingPreferenceScore(text: text, reading: reading) + tail.preferenceScore
-                    )
-                    if choice == nil
-                        || candidate.segmentCount < choice!.segmentCount
-                        || (candidate.segmentCount == choice!.segmentCount && candidate.preferenceScore < choice!.preferenceScore) {
-                        choice = candidate
+                    let score = reverseReadingPreferenceScore(text: text, reading: reading) + tail.preferenceScore
+                    if choice == nil || tail.segmentCount + 1 < choice!.segmentCount || score < choice!.preferenceScore {
+                        choice = ReverseChoice(reading: reading, end: end, segmentCount: tail.segmentCount + 1, preferenceScore: score)
                     }
                 }
             }
             best[start] = choice
         }
-        return best[0]?.readings
+        guard best[0] != nil else { return nil }
+        var readings: [String] = []
+        var start = 0
+        while start < count, let edge = best[start] {
+            readings.append(edge.reading)
+            start = edge.end
+        }
+        return readings
     }
 
     static func reverseSegments(for sentence: String, reverseMap: [String: [String]]) -> [GoldSegment]? {

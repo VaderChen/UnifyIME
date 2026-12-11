@@ -27,7 +27,7 @@
 
 ## 安裝與啟用
 
-目前發布的安裝檔需要 macOS 15 或更新版本。請從 [GitHub Releases](https://github.com/VaderChen/UnifyIME/releases) 選擇符合 Mac 架構的 DMG：`arm64` 為 Apple 晶片，`x86_64` 為 Intel；實際提供的版本與最低系統需求以發布頁為準。
+最新版 **1.26.1211 build 0915** 提供 Apple 晶片（arm64）的 DMG，需要 macOS 15 或更新版本。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載最新版](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1211-build-0915)
 
 1. 開啟下載的 DMG。
 2. 雙擊帶有全一輸入法圖示的 **「安裝全一輸入法」**，程式會自動安裝並啟動輸入法。
@@ -53,17 +53,21 @@
 | ←／→ | 在組字內移動游標；候選清單開啟時先確認目前候選 |
 | Home／End | 移到整段組字開頭／結尾 |
 | ↑／↓ | 開啟候選清單，再按可切換候選 |
+| Page Up／Page Down、Shift＋Tab／Tab | 候選清單開啟時往前／往後翻頁 |
+| 1–7 | 依目前頁面上的編號選字 |
 | Backspace | 刪除游標左側 |
 | Delete | 刪除游標右側 |
 | Space | 完成目前音節；沒有待完成音節時，確認候選並前進，抵達末尾時送出 |
 | Enter | 候選清單開啟時先確認選字；一般組字狀態下送出整段文字 |
-| Escape | 回復前一步組字操作 |
+| Escape | 候選清單開啟時取消預覽，其餘情況回復前一步組字 |
 
-候選清單開啟時，←／→ 或 Home／End 會先確認目前候選，再移動游標。只想取消剛才的候選切換時，使用 Escape 回復前一步；它不是清空整段文字的按鍵。
+候選清單開啟時，←／→ 或 Home／End 會先確認目前候選，再移動游標。用數字或 Enter 確認選字後可繼續編輯，下一次 Enter 才把整段交給應用程式。組字與選字操作參考 [Yahoo! 奇摩輸入法的好打注音](https://github.com/YahooArchive/KeyKey/blob/81e05f070c070af65cac21e8da28ca4ff2d58905/YahooKeyKey-Source-1.1.2528/ModulePackages/OVIMMandarin/OVIMSmartMandarin.cpp) 與 [Apple Silicon 版本說明](https://github.com/ABuJiuHaoBB/YahooKeyKey-arm64/blob/720faf33c28801d22951976acc2333608d955898/README.md)。
 
 Home／End 遇到未完成的注音時，會先在原位置完成該音節，再移動游標，不直接送出整段文字。刪除操作以鍵盤送出的標準 Delete／Backspace 鍵碼區分，不另外提供刪除組合鍵。
 
 未完成注音時，Backspace 逐個刪除已輸入的注音符號；Delete 保留未完成音節，只刪除右側已完成的音節，右側沒有內容時不變動。
+
+組字時按 **Shift＋←／→** 可標記最多八個中文字，Shift＋Home／End 可延伸至連續中文的邊界。按 Enter 將標記文字及實際讀音加入個人詞彙，可立即繼續編輯。按 Esc 取消標記並回到標記起點。
 
 ## 標點與特殊符號
 
@@ -83,7 +87,7 @@ Shift 搭配數字列或標點鍵，可輸入對應全形符號或中文標點�
 
 跨語言候選依游標附近的完整詞段提供替代結果。切換候選時會預覽文字及替換範圍，確認後才套用新的詞段切分。自動中英重判會保留前後內容，遇到已人工確認的詞段時保留原組字。此功能目前以既有詞段邊界為範圍，不提供任意英文單字內部的拆分。
 
-候選清單把目前正文放在第一項，再依各來源的既有名次交錯排列；同名次、同起點時優先完整替換範圍。相同文字若對應不同位置或替換方式，仍會各自保留。個人詞頻會影響排序，選字時應以顯示的文字與範圍為準。
+候選清單把目前正文放在第一項。同一讀音範圍的候選參考繁中日常語料詞頻與個人選字紀錄。開啟選單時也可選到涵蓋游標的完整同音詞，即使正文目前拆成兩個詞段。相同文字若對應不同位置或替換方式，仍會各自保留。 [好打注音候選詞段](https://github.com/YahooArchive/KeyKey/blob/81e05f070c070af65cac21e8da28ca4ff2d58905/YahooKeyKey-Source-1.1.2528/Frameworks/Manjusri/Headers/Graph.h#L579)
 
 人工確認只保護實際選定的詞段。例如只選定「已」，後面的同音詞仍可能需要另選「佈署」。後續在其他位置編輯會同步搬移已確認詞段；若直接編輯該詞段，則重新解碼。
 
@@ -155,6 +159,31 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 可用 `--arch=arm64` 或 `--arch=x86_64` 指定架構，`--no-build` 使用 `dist` 中既有的 app。其餘參數請執行 `zsh pack.command --help`。設定 `UNIFYIME_SKIP_NOTARIZE=1` 只會產生檔名標示 `LOCAL-ONLY` 的本機用途版本。
 
 ## 最近修正與驗證
+
+### 1.26.1211 build 0915
+
+- 短英文與注音共用鍵位時，依相鄰聲調和完整詞讀音判斷語言，並保留英文候選。
+- 候選清單納入跨原分詞邊界的完整同音詞，並以繁中語料中的常見搭配輔助排序。
+- 可用數字、方向鍵或 Enter 確認候選後繼續編輯。候選清單支援鍵盤翻頁，Escape 可取消預覽。
+- 組字時用 Shift 加方向鍵標記文字，按 Enter 即可將實際讀音加入個人詞彙。空白鍵沿用首選並前進時，系統不累積選字偏好。
+
+正式版 Smoke、固定鍵序文章重播及安裝包驗證結果見[發布驗證紀錄](doc/發布驗證_20261211.md)。
+
+### 跨領域輸入測試
+
+`src/unifyIME/check.sh` 會重播另寫的 66 個輸入案例，涵蓋日常、工作、交通、閱讀與校園、公共資訊、居家設備、活動通知、行政檔案、中英混打及超過 120 鍵的中英長段。每題保存實際注音鍵序，可重複量測相同輸入，避免多音字反查選錯讀音。資料中另標記 12 個保留案例，用來觀察其他句子的表現。
+
+可用 `python3 src/unifyIME/scripts/expanded_sentence_smoke.py --incremental --output temp/sentence-results.json` 逐鍵重播並輸出分組摘要。加上 `--compare` 和先前的報告路徑即可檢查同一組鍵序是否退步。可另用 `candidate_menu_smoke.py` 搭配原生事件探針，量測 60 組固定讀音的常用候選名次。
+
+大型文章測試使用本機保存的百科、繁中文本及技術與產品文件。建立新測試集需先備齊 `data/lexicon-import/20261201-ranking/` 的 UD 訓練與測試資料、`data/web_corpus/wiki_zh_hant_sentences.txt`，以及 `artifacts/corpora/open_mixed_articles_v2/sentences.jsonl`。已有固定鍵序時，以 `--keys` 指定本機的 `keys.jsonl` 即可直接重播。
+
+```sh
+python3 src/unifyIME/scripts/large_article_smoke.py \
+  --cli "bin/app/全一輸入法.app/Contents/MacOS/UnifyIME" \
+  --keys /path/to/keys.jsonl --output temp/article-replay --batch-size 600
+```
+
+報告逐字比對原文，計入異體字及標點差異。自動反查的多音字讀音仍需人工複核。以 `--baseline` 指定舊報告可核對鍵序並比較逐段差異。重播中斷時，沿用原鍵序、執行檔及輸出路徑並加上 `--resume` 可續跑。可用 `--minimum-exact 65` 檢驗 65% 整段完全一致門檻，未達門檻仍保留報告供檢查。比較耗時時，請使用相同批次大小。
 
 ### 1.26.1201 build 2241
 

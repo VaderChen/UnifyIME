@@ -132,8 +132,8 @@ private func buildChineseProbeInputPayload(sentence: String, reverseMap: [String
         guard !text.isEmpty else { return true }
         guard let readings = CompositionLanguageRegistry.primary.reverseReadings(for: text, reverseMap: reverseMap) else { return false }
         let sequence = CompositionLanguageRegistry.primary.keySequence(for: readings)
-        let groupedTokens = sequence.split(separator: " ").map(String.init).filter { !$0.isEmpty && !$0.contains("?") }
-        guard !groupedTokens.isEmpty else { return false }
+        let groupedTokens = sequence.split(separator: " ").map(String.init)
+        guard !groupedTokens.isEmpty, !groupedTokens.contains(where: { $0.contains("?") }) else { return false }
         allReadings.append(contentsOf: readings)
         keySequenceParts.append(contentsOf: groupedTokens)
         keyTokens.append(contentsOf: groupedTokens)
@@ -313,8 +313,8 @@ private func buildProbeInputPayload(sentence: String, reverseMap: [String: [Stri
         guard !text.isEmpty else { return true }
         guard let readings = CompositionLanguageRegistry.primary.reverseReadings(for: text, reverseMap: reverseMap) else { return false }
         let sequence = CompositionLanguageRegistry.primary.keySequence(for: readings)
-        let groupedTokens = sequence.split(separator: " ").map(String.init).filter { !$0.isEmpty && !$0.contains("?") }
-        guard !groupedTokens.isEmpty else { return false }
+        let groupedTokens = sequence.split(separator: " ").map(String.init)
+        guard !groupedTokens.isEmpty, !groupedTokens.contains(where: { $0.contains("?") }) else { return false }
         allReadings.append(contentsOf: readings)
         keySequenceParts.append(contentsOf: groupedTokens)
         keyTokens.append(contentsOf: groupedTokens)

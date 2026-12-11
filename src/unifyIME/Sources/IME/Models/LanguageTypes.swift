@@ -100,6 +100,7 @@ struct CandidateSelectionContext {
     var followingValue: String? = nil
     var referenceSurface: String?
     var unknownCompound = false
+    var usesMenuFrequency = false
     var legacyModelCoordinates: LegacyModelCoordinates? = nil
 }
 

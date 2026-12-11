@@ -74,8 +74,12 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
     }
 
     private func score(unit: CandidateUnit, count: Int, preference: Double, context: CandidateSelectionContext) -> Double {
-        // 名次只作有界先驗；候選清單變長不能抵銷全部個人偏好。
-        let usageBonus = count > 0 ? min(log2(Double(count) + 1.0) * 40.0, 400.0) : 0.0
+        // 單字的累計選取次數不含相鄰詞。句中只讓它提供一級名次的加分，
+        // 單獨選字與整詞學習仍可反映累計次數。
+        let learnedSingleInSentence = unit.languageID == "zh-Hant" && unit.spanLength == 1
+            && context.allTokens.count > 1
+        let maxUsageBonus = learnedSingleInSentence ? 40.0 : 400.0
+        let usageBonus = min(log2(Double(count) + 1) * 40, maxUsageBonus)
         // 語料證據按涵蓋字數計入，避免每多切一個詞就多領固定獎勵。
         // 同音排序只在此計分，呼叫端不得再加使用紀錄或個人偏好。
         let lexiconReading = unit.lexiconReading ?? unit.readingOrToken
@@ -98,10 +102,23 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         // 隨觀察量增加而下降，避免少見詞只因結合度高便改掉正常單字。
         let uncertainty = unit.inferredToneCount > 0
             ? 500.0 * Double(max(0, unit.spanLength - 1)) / sqrt(max(0, weight) + 1.0) : 0.0
-        let usageContext = matchesSpan && unit.spanLength == 1 ? context.referenceSurface.map {
-            ChineseUsageContext.adjustment(for: unit.surface, relativeTo: $0, left: context.precedingValues.last,
-                right: context.followingValue, unknownCompound: context.unknownCompound)
-        } ?? 0 : 0
-        return usageContext + corpusBonus + calibration + usageBonus + preference - rankPenalty - toneCost - uncertainty
+        var usageContext = 0.0
+        if matchesSpan, let reference = context.referenceSurface {
+            if unit.spanLength == 1 {
+                usageContext = ChineseUsageContext.adjustment(for: unit.surface, relativeTo: reference,
+                    left: context.precedingValues.last, right: context.followingValue,
+                    unknownCompound: context.unknownCompound)
+                let localRole = ChineseUsageContext.contextualRoleBonus(for: unit.surface, relativeTo: reference,
+                    left: context.precedingValues.last, right: context.followingValue)
+                usageContext = max(usageContext, localRole)
+            } else if unit.surface != reference, let association = ChineseUsageContext.association(for: unit.surface) {
+                // 同音、同跨度才比較日常詞的結合度，保留人名及專詞的明確選取。
+                let baseline = max(0, ChineseUsageContext.association(for: reference) ?? 0)
+                usageContext = min(120, max(0, (association - baseline) / 3))
+            }
+        }
+        let menuBonus = context.usesMenuFrequency && matchesSpan
+            ? ChineseUsageContext.menuFrequencyBonus(for: unit.surface) : 0
+        return usageContext + corpusBonus + calibration + usageBonus + preference + menuBonus - rankPenalty - toneCost - uncertainty
     }
 }

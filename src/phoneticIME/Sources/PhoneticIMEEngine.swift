@@ -477,11 +477,14 @@ enum PhoneticIMECore {
     private static func protectedSegments(for state: UnifiedCompositionState) -> [ComposedSegment]? {
         let allReadings = state.allReadings
         guard !allReadings.isEmpty else { return nil }
-        guard allReadings.allSatisfy({ numericProtectedValue(for: $0) != nil }) else { return nil }
+        // 數字連打的捷徑只產生單字；已有使用者確認的整詞時，交回可處理整詞鎖定的路徑。
+        guard !state.explicitLockedKeys.contains(where: { $0.length > 1 }),
+              allReadings.allSatisfy({ numericProtectedValue(for: $0) != nil }) else { return nil }
+        let protectedKeys = state.protectedKeys
         let values = allReadings.enumerated().compactMap { index, reading -> ComposedSegment? in
             let key = CompositionSegmentKey(start: index, length: 1, reading: reading)
             let lockedValue: String?
-            if state.protectedKeys.contains(key) {
+            if protectedKeys.contains(key) {
                 lockedValue = state.segmentOverrides[key]
             } else {
                 lockedValue = nil
@@ -702,7 +705,7 @@ enum PhoneticIMECore {
             return SessionCtl.traditionalChineseProvider.readingWalker.rankedCandidates(
                 tokens, start: start, length: length, precedingValues: prefix,
                 followingValue: CandidateScoringInput.followingValue(segments: walkedSegments, at: start + length),
-                limit: visibleCandidateLimit
+                limit: visibleCandidateLimit, forMenu: true
             ).map {
                 CandidateEntry(text: $0.unit.surface, languageID: focus.languageID, replacementKey: key)
             }
@@ -713,7 +716,8 @@ enum PhoneticIMECore {
                 focus.start + focus.length - 1)
             lists.append(entries(start: localIndex, length: 1))
         }
-        return CandidateListPolicy.merge(lists, current: nil, limit: visibleCandidateLimit)
+        let preferred = lists.count > 1 ? Array(lists[0].prefix(4)) : []
+        return CandidateListPolicy.merge(lists, current: nil, limit: visibleCandidateLimit, preferred: preferred)
     }
 
     private static func currentCandidateReadingIndex(for focus: ComposedSegment, state: UnifiedCompositionState) -> Int {

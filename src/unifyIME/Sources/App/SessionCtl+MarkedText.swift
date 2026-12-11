@@ -36,6 +36,14 @@ extension SessionCtl {
                     range: NSRange(location: start, length: end - start))
             }
         }
+        if let range = vocabularySelectionRange {
+            let start = displayCursorLocation(forInsertionIndex: range.lowerBound, segments: displayed)
+            let end = displayCursorLocation(forInsertionIndex: range.upperBound, segments: displayed)
+            if start >= 0, end > start, end <= marked.length {
+                marked.addAttribute(.backgroundColor, value: NSColor.selectedTextBackgroundColor,
+                    range: NSRange(location: start, length: end - start))
+            }
+        }
         let cursor = NSRange(location: cursorLocation, length: 0)
         let replace = NSRange(location: NSNotFound, length: NSNotFound)
         appendRuntimeTrace("setMarkedText selection=\(NSStringFromRange(cursor)) textLength=\(marked.length) markedText=\(marked.string) primaryMarked=\(snap.markedText)")

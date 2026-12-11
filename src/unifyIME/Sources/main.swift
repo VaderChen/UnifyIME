@@ -18,6 +18,7 @@ final class SessionCtl: IMKInputController, CandidateSelectionHandler {
 
     struct CandidateUIState {
         var isWindowRequested = false
+        var restoresPendingReadingOnCancel = false
         var lockedCursorLocation: Int?
     }
 
@@ -76,6 +77,8 @@ final class SessionCtl: IMKInputController, CandidateSelectionHandler {
     var lastRouteDebug = "（尚未觸發）"
     var lastCommitReason = "（尚未送出）"
     var pendingRawCommitReason = "commitRawText"
+    var lastCandidateNumberKeyCode: UInt16?
+    var vocabularySelectionAnchor: Int?
     var candidateMode = false {
         didSet { invalidateSnapshot() }
     }
@@ -85,6 +88,7 @@ final class SessionCtl: IMKInputController, CandidateSelectionHandler {
         set {
             candidateUI.isWindowRequested = newValue
             if !newValue {
+                candidateUI.restoresPendingReadingOnCancel = false
                 candidateUI.lockedCursorLocation = nil
             }
         }

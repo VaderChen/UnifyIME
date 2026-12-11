@@ -43,6 +43,7 @@ extension SessionCtl {
         guard currentState.complete else { return false }
         let continuedState = analyzeSyllablePrefix(current + incoming)
         return !continuedState.possible
+            || BopomofoOrderCorrection.hasSyllableBoundary(before: incoming, after: current)
     }
 
     struct SyllablePrefixState {

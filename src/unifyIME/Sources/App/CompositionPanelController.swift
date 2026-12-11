@@ -67,8 +67,9 @@ final class CompositionPanelController: NSWindowController {
         let targetSize = panelSize
         let visibleCandidates = candidates.isEmpty ? ["（目前沒有候選）"] : candidates
         let safeIndex = min(selectedIndex, max(visibleCandidates.count - 1, 0))
-        let candidateText = visibleCandidates.enumerated().map {
-            let marker = $0.offset == safeIndex ? "›" : " "
+        let pageStart = safeIndex / candidatePageSize * candidatePageSize
+        let candidateText = visibleCandidates.dropFirst(pageStart).prefix(candidatePageSize).enumerated().map {
+            let marker = pageStart + $0.offset == safeIndex ? "›" : " "
             return "\(marker) \($0.offset + 1). \($0.element)"
         }.joined(separator: "\n")
         contentLabel.stringValue = "\(text)\n——\n\(candidateText)"

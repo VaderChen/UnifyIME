@@ -67,4 +67,5 @@ if [[ "$RUN_SELFTEST" == "1" ]]; then
   echo "[check] 逐鍵追加與中英文長句 smoke"
   UNIFYIME_CLI_PATH="$APP_BIN" python3 "$ROOT/scripts/composition_append_smoke.py"
   UNIFYIME_CLI_PATH="$APP_BIN" python3 "$ROOT/scripts/web_mixed_article_smoke.py" --strict
+  UNIFYIME_CLI_PATH="$APP_BIN" python3 "$ROOT/scripts/expanded_sentence_smoke.py"
 fi

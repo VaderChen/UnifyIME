@@ -90,11 +90,16 @@ def main():
     # 留下功能字之間的競爭，避免用不同讀音的詞形頻率直接決定首選。
     syntax_tags = {"PART", "ADV", "ADP", "SCONJ", "CCONJ", "AUX", "DET", "PRON"}
     contexts = Counter()
+    local_roles = Counter()
+    roles_without_right = Counter()
     for sentence in sentences:
         for before, word, after in zip(sentence, sentence[1:], sentence[2:]):
-            if (len(word) == 1 and labels.get(word) in syntax_tags and
-                    all(HAN.fullmatch(v) for v in (before, word, after))):
+            if not all(HAN.fullmatch(v) for v in (before, word, after)):
+                continue
+            if len(word) == 1 and labels.get(word) in syntax_tags:
                 contexts[word, labels[before], labels[after]] += 1
+            local_roles[before, labels[word], labels[after]] += 1
+            roles_without_right[before, labels[word]] += 1
 
     spoken = Counter()
     total = Counter()
@@ -139,6 +144,15 @@ def main():
                 out.write(f"+{w}\t{round(max(-bound, min(bound, association * 120)) * n / (n + 1))}\n")
         for (word, before, after), n in sorted(contexts.items()):
             out.write(f"@{word}\t{before}\t{after}\t{n}\n")
+        for word, n in sorted(spoken.items()):
+            if 1 <= len(word) <= 8:
+                out.write(f"${word}\t{n}\n")
+        for (before, role, after), n in sorted(local_roles.items()):
+            if n >= 3:
+                out.write(f"&{before}\t{role}\t{after}\t{n}\n")
+        for (before, role), n in sorted(roles_without_right.items()):
+            if n >= 3:
+                out.write(f"&{before}\t{role}\t*\t{n}\n")
 
 
 

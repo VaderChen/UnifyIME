@@ -21,6 +21,15 @@ enum BopomofoOrderCorrection {
         }
         return result
     }()
+    private static let orderedPrefixes: Set<String> = Set(knownBases.flatMap { reading in
+        (1...reading.count).map { String(reading.prefix($0)) }
+    })
+
+    /// 前音節已可成字時，下一個符號先依詞庫確認能否延續同一音節。
+    static func hasSyllableBoundary(before incoming: String, after current: String) -> Bool {
+        knownBases.contains(current) && orderedPrefixes.contains(incoming)
+            && !orderedPrefixes.contains(current + incoming)
+    }
     // 合法音節的非空符號子集；聲調提前時可逐鍵補齊缺少的音類。
     // 每種音類最多一個符號，因此集合大小有界，不依輸入長度搜尋。
     private static let completableBases: Set<String> = {

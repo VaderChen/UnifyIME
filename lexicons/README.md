@@ -54,7 +54,7 @@ Wikidata 的主命名空間結構化資料依 [CC0](https://www.wikidata.org/wik
 
 ## 繁中上下文統計
 
-`src/unifyIME/Resources/context_usage.tsv` 提供既有候選的主要詞性、相鄰詞性分布、單字獨立使用率與多字詞結合度。建表時合併下列來源，輸出彙總統計。輸入法離線讀取此檔。完整讀音與可選詞仍由原有字詞庫提供。
+`src/unifyIME/Resources/context_usage.tsv` 提供既有候選的主要詞性、相鄰詞性分布、單字獨立使用率、詞形出現次數、詞性搭配與多字詞結合度。建表時合併下列來源，輸出彙總統計。輸入法離線讀取此檔。完整讀音與可選詞仍由原有字詞庫提供。
 
 - Universal Dependencies 的 Chinese GSD 維護團隊提供繁體中文詞性與斷詞。本表使用 r2.16 的訓練集，來源檔 SHA-256 為 `4d1c91109b90deb44037387b67337683f3dd8372dd6e2e09a63eaceccfea6a7e`。[UD Chinese GSD r2.16](https://github.com/UniversalDependencies/UD_Chinese-GSD/tree/r2.16)
 - Hermit Dave 的 FrequencyWords 繁中前五萬詞頻表取自 OPUS OpenSubtitles 2018，用來估計日常詞形與字的出現比例。版本為 `f8a65e6ddc17e0baa2e366a909986798d8dbe55b`，檔案 SHA-256 為 `b3bfa426ebd05225b1963cd557ce844d52912c5534c08b40ebeaec8768f36034`。[FrequencyWords 繁中資料與授權](https://github.com/hermitdave/FrequencyWords/tree/f8a65e6ddc17e0baa2e366a909986798d8dbe55b)

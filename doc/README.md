@@ -117,6 +117,7 @@ CLI 模擬器的左右鍵會先提交組字，與原生 SessionCtl 在組字內�
 
 | 紀錄 | 範圍 |
 | --- | --- |
+| [發布驗證](發布驗證_20261211.md) | 1.26.1211 build 0915 的原生事件、文章重播、簽章與封裝 |
 | [函式級最佳化](函式級效能與記憶體最佳化_20261003.md) | 838 個函式宣告盤點、候選選取、詞頻、特徵、分詞及前後契約比對 |
 | [整體最佳化](效能與記憶體最佳化_20261003.md) | 詞庫共用、LRU、release 編譯與整體耗時／RSS |
 | [發布驗證](發布驗證_20261003.md) | 1.26.1003 build 2300 的安裝、簽章、公證與封裝 Smoke |
@@ -137,7 +138,7 @@ python3 src/unifyIME/scripts/performance_smoke.py --functions-only --runs 3
 python3 src/unifyIME/scripts/performance_smoke.py --runs 3
 ```
 
-完整執行包含 62 項策略檢查與 394 個原生事件案例；`--strategy-only` 只跑策略，`UNIFYIME_STRATEGY_ROUND` 可選 1 至 6，第 6 組為省略聲調補救。產物路徑由程式印出，可用 `--output-dir` 指定。測試建立獨立資料及偏好 suite，並停用 Core ML 模型；準確率結果須在相同資料及模型設定下比較。本機產物、個人資料與未發布的研究工具不隨 GitHub 同步。
+完整原生事件探針會驗證組字策略及模擬 IMK 事件。`--strategy-only` 只跑策略，`UNIFYIME_STRATEGY_ROUND` 可選 1 至 10，第 6 組為省略聲調補救。可用 `--output-dir` 指定產物路徑，並把該路徑的 `UnifyIMEIsolated` 傳給 `candidate_menu_smoke.py --cli` 檢查常用詞在候選清單的位置。探針使用獨立資料及偏好設定，並停用 Core ML 模型。比較準確率時請使用相同的資料及模型設定。
 
 效能探針預設使用 release。`--functions-only` 執行函式工作負載，預設模式執行完整詞庫契約與逐鍵混打；可用 `--source-root` 指定 Swift 來源快照、`--compare-with` 比對相同情境的摘要，或以 `--build-only`／`--skip-build` 分開建置及量測。`check.sh` 另包含 LRU Smoke，檢查淘汰、空結果、資料釋放與並行存取。
 
@@ -146,3 +147,7 @@ python3 src/unifyIME/scripts/performance_smoke.py --runs 3
 發布者本機的 `pack.command` 不隨 GitHub 原始碼提供；此工具預設從最新原始碼建置 release，依序簽署、公證輸入法、安裝程式及 DMG，最後產生 SHA-256 校驗檔。安裝程式位於 `scripts/installer/Installer.swift`，只更新目前使用者的輸入法，並處理舊版備份、失敗還原與服務重新載入。
 
 封裝時由 `Resources/Bopomofo.tiff` 產生 ICNS，供安裝程式與 DMG 磁碟使用。所有圖示與資源變更均在簽章前完成。完整參數與操作請參考 [部署說明](DEPLOY.md)。
+
+## AI 輔助評估
+
+評估以減少使用者修正操作為目標，量測首選正確率、候選覆蓋率、實測選字與刪改次數、誤改率及延遲。大量文章的重播方式及評估條件見[跨領域輸入測試](../README.md#跨領域輸入測試)。個人輸入紀錄、完整實驗語料及逐段報告保留在本機。

@@ -40,18 +40,30 @@ injected = r'''
                 var chosenText = ""
                 func state(_ action: String, _ handled: Bool) -> [String: Any] {
                     let snap = ctl.snapshot()
+                    let tracked = row["track_reading"] as? String
+                    let learned = tracked.map { UserFrequencyStore.frequencyMap(languageID: "zh-Hant", reading: $0) } ?? [:]
+                    let vocab = row["track_vocabulary"] as? Bool == true ? try? PersonalVocabularyStore.read() : nil
+                    let vocabularyRange = ctl.vocabularySelectionRange.map { [$0.lowerBound, $0.upperBound] } ?? []
+                    let lexicon = SessionCtl.traditionalChineseProvider.lexicon
+                    let availablePhrases = vocab?.entries.filter { entry in
+                        lexicon.compositionCandidates(reading: entry.reading, syllableCount: entry.syllables.count).contains(entry.surface)
+                    }.map(\.surface) ?? []
                     return ["action": action, "handled": handled, "english": shiftEnglishInputActive, "text": snap.markedText,
                         "committed": client.inserted.joined(), "has_composition": ctl.hasComposition,
                         "readings": ctl.allReadings, "pending": ctl.currentReading,
                         "cursor": ctl.currentCompositionCursorIndex(), "utf16_cursor": snap.cursorLocation,
-                        "chosen": chosenText, "candidate_mode": ctl.candidateMode, "locks": ctl.explicitLockedKeys.count,
+                        "chosen": chosenText, "candidate_mode": ctl.candidateMode, "window_requested": ctl.basicCandidateWindowRequested,
+                        "selected_index": snap.selectedCandidateIndex, "locks": ctl.explicitLockedKeys.count,
+                        "learned": learned, "vocab_range": vocabularyRange,
+                        "vocab_revision": vocab?.revision ?? 0, "vocab_terms": vocab?.entries.map(\.surface) ?? [],
+                        "vocab_live": availablePhrases,
                         "sources": ctl.unifiedState().sourceInputs,
                         "candidates": snap.candidateEntries.map(\.text)]
                 }
-                func key(_ code: UInt16, _ chars: String = "", _ flags: NSEvent.ModifierFlags = []) -> Bool {
+                func key(_ code: UInt16, _ chars: String = "", _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false) -> Bool {
                     let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
-                        characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+                        characters: chars, charactersIgnoringModifiers: chars, isARepeat: repeats, keyCode: code)!
                     return ctl.handle(event, client: client)
                 }
                 for action in row["keys"] as! [String] {
@@ -69,11 +81,23 @@ injected = r'''
                             handled = key(0, String(c))
                             if row["paced"] as? Bool == true { ctl.flushPendingRawReplay(); ctl.flushPendingMerge() }
                         }
+                    } else if action == "repeat-two" { handled = key(0, "2", repeats: true)
                     } else if action.hasPrefix("caps-shift:") { handled = key(0, String(action.dropFirst(11)), [.capsLock, .shift])
                     } else if action.hasPrefix("shortcut:") { handled = key(0, String(action.dropFirst(9)), .command)
                     } else if action.hasPrefix("caps:") { handled = key(0, String(action.dropFirst(5)), .capsLock)
+                    } else if action == "shift-left" { handled = key(123, "", [.shift, .function])
+                    } else if action == "command-shift-left" {
+                        handled = ctl.didCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:)), client: client)
+                    } else if action == "shift-home" { handled = key(115, "", [.shift, .function])
+                    } else if action == "shift-end" { handled = key(119, "", [.shift, .function])
                     } else if action.hasPrefix("shift:") { handled = key(0, String(action.dropFirst(6)), .shift)
                     } else if action == "flush" { ctl.flushPendingRawReplay(); ctl.flushPendingMerge()
+                    } else if action.hasPrefix("menu-choice:") {
+                        let text = String(action.dropFirst(12))
+                        if let index = ctl.snapshot().candidateEntries.firstIndex(where: { $0.text == text }) {
+                            for _ in 0..<(index / candidatePageSize) { _ = key(121) }
+                            handled = key(0, String(index % candidatePageSize + 1))
+                        } else { handled = false }
                     } else if action == "choose-alternative" {
                         let entries = ctl.snapshot().candidateEntries
                         if let index = entries.indices.dropFirst().first(where: {
@@ -85,9 +109,13 @@ injected = r'''
                     } else if action == "commit" { ctl.commitComposition(client)
                     } else if action == "deactivate" { ctl.deactivateServer(client)
                     } else if action == "command-enter" { handled = ctl.didCommand(by: #selector(NSResponder.insertNewline(_:)), client: client)
+                    } else if action == "command-esc" { handled = ctl.didCommand(by: #selector(NSResponder.cancelOperation(_:)), client: client)
+                    } else if action == "shift-tab" { handled = key(48, "", .shift)
+                    } else if action == "command-tab" { handled = ctl.didCommand(by: #selector(NSResponder.insertTab(_:)), client: client)
+                    } else if action == "command-page-up" { handled = ctl.didCommand(by: #selector(NSResponder.pageUp(_:)), client: client)
                     } else if action == "wait" { RunLoop.current.run(until: Date().addingTimeInterval(0.55))
                     } else {
-                        let codes: [String: UInt16] = ["left":123,"right":124,"home":115,"end":119,"down":125,"up":126,"esc":53,"enter":36,"space":49,"backspace":51,"delete":117]
+                        let codes: [String: UInt16] = ["left":123,"right":124,"home":115,"end":119,"down":125,"up":126,"tab":48,"page-down":121,"esc":53,"enter":36,"space":49,"backspace":51,"delete":117]
                         if let code = codes[action] { handled = key(code) }
                     }
                     states.append(state(action, handled))
@@ -148,6 +176,9 @@ import json
 import os
 
 env=dict(os.environ,UNIFYIME_DISABLE_COREML_RANKER='1',UNIFYIME_DISABLE_COREML_LISTWISE_RANKER='1',UNIFYIME_RUNTIME_TRACE_ENABLED='0',UNIFYIME_SELECTION_LOG_ENABLED='0')
+if not options.strategy_only:
+    subprocess.run(['python3', str(ROOT/'src/unifyIME/scripts/candidate_menu_smoke.py'),
+        '--cli', str(OUT/'UnifyIMEIsolated'), '--output', str(OUT/'candidate-menu.json')], cwd=ROOT, check=True)
 strategy_result = subprocess.run([str(OUT/'UnifyIMEIsolated'), 'audit-strategy'], env=env, text=True, capture_output=True, timeout=120)
 (OUT/'strategy.log').write_text(strategy_result.stdout + strategy_result.stderr)
 assert strategy_result.returncode == 0, (strategy_result.stdout, strategy_result.stderr)
@@ -230,6 +261,17 @@ for raw, text in [('zpvu', '分析'), ('ej/n', '公司'), ('wj/5', '通知')]:
         for prefix in ['', 'everybody']:
             rows.append(dict(row_id=f'first-tone-{text}-{paced}-{bool(prefix)}', paced=paced,
                 keys=['raw:'+prefix+raw+'verygood', 'enter'], expected=('everybody ' if prefix else '')+text+' very good'))
+# 有精確讀音的第一聲詞接在中文後面，送出時仍應依原鍵序組詞。
+for paced in [False, True]:
+    for raw, expected in [('xu;3ek7ekek', '兩個哥哥'), ('c96u.3xu;3ek7ekek', '還有兩個哥哥')]:
+        rows.append(dict(row_id=f'attested-first-tone-tail-{paced}-{raw}', paced=paced,
+            keys=['raw:'+raw, 'flush', 'enter'], expected=expected))
+# 短英文鍵串與兩個完整第一聲音節重疊時，後方聲調仍可確認詞或相鄰詞。
+for paced in [False, True]:
+    for raw, expected in [('5k4g4unx06jp6cj84', '這是伊斯蘭文化'),
+            ('u06ru.4unx06rul4xu4g3', '研究伊斯蘭教歷史'), ('ej/m06u.3unxu;6u4', '公園有一絲涼意')]:
+        rows.append(dict(row_id=f'attested-aligned-first-tone-{paced}-{raw}', paced=paced,
+            keys=['raw:'+raw, 'flush', 'enter'], expected=expected))
 # 詞中尚未完成的音節必須留在插入點；刪除後恢復原詞與提交內容。
 for mode in ['left', 'right', 'both']:
     for paced in [False, True]:
@@ -255,6 +297,25 @@ for mode in ['left', 'right', 'both']:
                               ('g3m/4fu06ulfm,4bp4', '使用前要確認')]:
             rows.append(dict(row_id=f'tone-confidence-{mode}-{paced}-{raw}', mode=mode, paced=paced,
                 keys=['raw:' + raw, 'enter'], expected=expected))
+# 「是」的同音字充足，可驗證跨頁編號、取消預覽與 AppKit selector。
+for mode in ["left", "right"]:
+    rows.extend([
+        dict(row_id=f'candidate-page-{mode}', mode=mode, track_reading='ㄕˋ',
+            keys=['raw:g4', 'down', 'page-down', 'raw:2', 'repeat-two', 'enter']),
+        dict(row_id=f'candidate-tail-{mode}', mode=mode,
+            keys=['raw:g4', 'down', 'page-down', 'page-down', 'raw:7',
+                  'command-page-up', 'command-enter', 'enter']),
+        dict(row_id=f'candidate-cancel-{mode}', mode=mode,
+            keys=['raw:g4', 'flush', 'down', 'down', 'command-esc', 'enter']),
+        dict(row_id=f'candidate-pending-{mode}', mode=mode,
+            keys=['raw:su', 'down', 'esc']),
+        dict(row_id=f'candidate-auto-space-{mode}', mode=mode, track_reading='ㄕˋ',
+            keys=['raw:g4', 'space', 'enter']),
+        dict(row_id=f'candidate-tab-{mode}', mode=mode,
+            keys=['raw:g4', 'tab', 'down', 'tab', 'shift-tab', 'command-tab', 'raw:2', 'enter']),
+        dict(row_id=f'candidate-inactive-{mode}', mode=mode,
+            keys=['raw:g', 'page-down', 'raw:4', 'enter'], expected='是'),
+    ])
 # 同一組文章按鍵亦通過實際事件路徑。兩種節奏在 Enter 時都應提交同樣的正文。
 mixed_cases = [case for case in article.load_cases() if case['tier'] == 'exploratory']
 chinese_raw, unresolved = article.build_chinese_raw_map(mixed_cases, OUT/'UnifyIMEIsolated')
@@ -267,6 +328,24 @@ for case in mixed_cases:
     for paced in [False, True]:
         rows.append(dict(row_id=f"article-{case['case_id']}-{paced}", mode='left', paced=paced,
                          keys=['raw:' + raw, 'enter'], expected=expected))
+# 同音整詞被原先的組字路徑拆開時，可跨詞段確認，保留其他輸入。
+for mode in ["left", "right"]:
+    rows.append(dict(row_id=f'candidate-span-{mode}', mode=mode,
+        keys=['raw:u4u4', 'down', 'menu-choice:意義', 'enter']))
+rows.append(dict(row_id='candidate-span-prefix', mode='left',
+    keys=['raw:su3cl3u4u4', 'down', 'menu-choice:意義', 'enter']))
+
+# 由實際標記範圍加入跨詞片語，持久化之後仍可繼續組字。
+rows.extend([
+    dict(row_id='vocabulary-cancel', track_vocabulary=True,
+        keys=['raw:su3cl3wu0fu4', 'command-shift-left', 'esc', 'enter']),
+    dict(row_id='vocabulary-save', track_vocabulary=True,
+        keys=['raw:su3cl3wu0fu4', 'shift-home', 'commit', 'enter', 'enter']),
+    dict(row_id='vocabulary-duplicate', track_vocabulary=True,
+        keys=['raw:su3cl3wu0fu4', 'home', 'shift-end', 'command-enter', 'enter']),
+    dict(row_id='vocabulary-cross-language', track_vocabulary=True,
+        keys=['raw:su3cl3verygood', 'home', 'shift-end', 'enter', 'enter']),
+])
 (OUT/'native-matrix.jsonl').write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows))
 r=subprocess.run([str(OUT/'UnifyIMEIsolated'),'audit-native'],env=env,text=True,input=(OUT/'native-matrix.jsonl').read_text(),capture_output=True,timeout=600)
 (OUT/'native-matrix-results.jsonl').write_text(r.stdout)
@@ -282,6 +361,70 @@ for row in rows:
         after_backspace=next(s for s in states if s['action']=='backspace')
         after_esc=next(s for s in states if s['action']=='esc')
         passed=flushes[-1]['readings']==inserted and after_backspace['readings']==['ㄋㄧˇ','ㄏㄠˇ'] and after_esc['readings']==inserted and not last['has_composition']
+    elif row['row_id'] == 'vocabulary-cancel':
+        original, selected, cancelled, _ = states
+        passed = (selected['vocab_range'] == [3, 4] and cancelled['vocab_range'] == []
+                  and cancelled['cursor'] == original['cursor'] and last['committed'] == '你好天氣'
+                  and last['vocab_revision'] == original['vocab_revision'])
+    elif row['row_id'] in ('vocabulary-save', 'vocabulary-duplicate', 'vocabulary-cross-language'):
+        selection = next(s for s in states if s['action'] in ('shift-home', 'shift-end'))
+        saved = states[-2]
+        added = row['row_id'] != 'vocabulary-duplicate'
+        expected = '你好 very good' if row['row_id'] == 'vocabulary-cross-language' else '你好天氣'
+        expected_range = [0, 2] if row['row_id'] == 'vocabulary-cross-language' else [0, 4]
+        expected_phrase = '你好' if expected_range == [0, 2] else '你好天氣'
+        passed = (selection['vocab_range'] == expected_range
+                  and saved['vocab_revision'] == selection['vocab_revision'] + int(added)
+                  and expected_phrase in saved['vocab_terms'] and expected_phrase in saved['vocab_live']
+                  and saved['committed'] == '' and saved['vocab_range'] == []
+                  and last['committed'] == expected and not last['has_composition'])
+    elif row['row_id'].startswith('candidate-page-'):
+        _, opened, page, choice, repeated, _ = states
+        passed = (opened['window_requested'] and page['selected_index'] == 7
+                  and choice['handled'] and choice['committed'] == ''
+                  and not choice['window_requested'] and choice['locks'] == 1
+                  and choice['text'] == last['committed'] == page['candidates'][8]
+                  and repeated['handled'] and repeated['text'] == choice['text']
+                  and repeated['sources'] == choice['sources']
+                  and choice['learned'].get(choice['text'], 0) == page['learned'].get(choice['text'], 0) + 1
+                  and repeated['learned'] == choice['learned'])
+    elif row['row_id'].startswith('candidate-tail-'):
+        _, _, _, tail, invalid, back, choice, _ = states
+        passed = (tail['selected_index'] == 14 and len(tail['candidates']) <= 20
+                  and invalid['handled'] and invalid['text'] == tail['text']
+                  and invalid['window_requested'] and invalid['sources'] == tail['sources']
+                  and back['selected_index'] == 7 and choice['locks'] == 1
+                  and not choice['window_requested'] and choice['committed'] == ''
+                  and last['committed'] == choice['text'] == back['candidates'][7])
+    elif row['row_id'].startswith('candidate-cancel-'):
+        _, original, _, preview, cancelled, _ = states
+        passed = (preview['selected_index'] == 1 and preview['text'] != original['text']
+                  and cancelled['handled'] and not cancelled['window_requested']
+                  and cancelled['locks'] == 0 and cancelled['text'] == original['text']
+                  and last['committed'] == original['text'])
+    elif row['row_id'].startswith('candidate-pending-'):
+        original, opened, _ = states
+        passed = (original['pending'] == 'ㄋㄧ' and opened['window_requested'] and not opened['pending']
+                  and last['handled'] and not last['window_requested'] and last['committed'] == ''
+                  and last['pending'] == original['pending'] and last['readings'] == original['readings'])
+    elif row['row_id'].startswith('candidate-auto-space-'):
+        passed = bool(last['committed']) and all(s['learned'] == states[0]['learned'] for s in states)
+    elif row['row_id'].startswith('candidate-span-'):
+        _, opened, picked, _ = states
+        expected = '你好意義' if row['row_id'].endswith('prefix') else '意義'
+        passed = (opened['window_requested'] and '意義' in opened['candidates']
+                  and picked['handled'] and not picked['window_requested']
+                  and picked['committed'] == '' and picked['locks'] == 1
+                  and picked['text'] == last['committed'] == expected
+                  and picked['sources'] == opened['sources'])
+    elif row['row_id'].startswith('candidate-tab-'):
+        _, before, opened, next_page, previous, next_command, picked, _ = states
+        passed = (not before['handled'] and opened['selected_index'] == 0
+                  and next_page['selected_index'] == 7 and previous['selected_index'] == 0
+                  and next_command['selected_index'] == 7 and picked['committed'] == ''
+                  and not picked['window_requested'] and last['committed'] == next_page['candidates'][8])
+    elif row['row_id'].startswith('candidate-inactive-'):
+        passed = not states[1]['handled'] and last['committed'] == row['expected'] and not last['has_composition']
     elif row.get('pending_expected'):
         pending = [s for s in states if s['action'] == 'flush'][-1]
         restored = next(s for s in states if s['action'] == 'backspace')

@@ -15,21 +15,41 @@ struct CompositionPresentationState {
 
 /// 各引擎先依自身分數排序，再以名次合併，避免混用不同尺度的分數。
 enum CandidateListPolicy {
-    static func merge(_ lists: [[CandidateEntry]], current: CandidateEntry?, limit: Int) -> [CandidateEntry] {
+    static func merge(_ lists: [[CandidateEntry]], current: CandidateEntry?, limit: Int,
+                      preferred: [CandidateEntry] = []) -> [CandidateEntry] {
         guard limit > 0 else { return [] }
         var seen = Set<CandidateIdentity>()
         var result: [CandidateEntry] = []
         if let current { result.append(current); seen.insert(current.identity) }
+        if lists.count == 1, preferred.isEmpty {
+            // 多數只有單一來源，穩定去重之後不需要逐名次重排。
+            var normal: [CandidateEntry] = []
+            var literals: [CandidateEntry] = []
+            for entry in lists[0] where seen.insert(entry.identity).inserted {
+                if entry.isBopomofoLiteral { literals.append(entry) }
+                else if result.count + normal.count < limit { normal.append(entry) }
+            }
+            let available = limit - result.count
+            let tail = literals.prefix(available)
+            return result + normal.prefix(available - tail.count) + tail
+        }
         // 原注音固定保留在尾端，避免在雙側或跨語言合併時被候選上限截掉。
         var literalSeen = seen
         let literals = Array(lists.flatMap { $0 }.filter {
             $0.isBopomofoLiteral && literalSeen.insert($0.identity).inserted
         }.prefix(max(0, limit - result.count)))
         let normalLimit = limit - literals.count
+        for entry in preferred where !entry.isBopomofoLiteral && result.count < normalLimit {
+            if seen.insert(entry.identity).inserted { result.append(entry) }
+        }
         // 先在每個來源去重，重複項目不佔用名次。
+        let preferredIdentities = seen
         let normalized = lists.map { list in
             var localSeen = Set<CandidateIdentity>()
-            return list.filter { !$0.isBopomofoLiteral && $0.identity != current?.identity && localSeen.insert($0.identity).inserted }
+            return list.filter {
+                let identity = $0.identity
+                return !$0.isBopomofoLiteral && !preferredIdentities.contains(identity) && localSeen.insert(identity).inserted
+            }
         }
         for rank in 0..<(normalized.map(\.count).max() ?? 0) {
             let ranked = normalized.enumerated().compactMap { source, entries -> (Int, CandidateEntry)? in
@@ -82,10 +102,14 @@ enum CompositionPresentationBuilder {
         if let containing = segments.first(where: {
             $0.start <= key.start && key.start + key.length <= $0.start + $0.length
         }) { return containing }
-        guard entry.replacementReadings != nil else { return nil }
         let covered = segments.filter { $0.start >= key.start && $0.start + $0.length <= key.start + key.length }
         guard covered.first?.start == key.start,
-              covered.last.map({ $0.start + $0.length }) == key.start + key.length else { return nil }
+              covered.last.map({ $0.start + $0.length }) == key.start + key.length,
+              covered.reduce(0, { $0 + $1.length }) == key.length else { return nil }
+        if entry.replacementReadings == nil {
+            guard covered.allSatisfy({ $0.languageID == entry.languageID }),
+                  covered.map(\.reading).joined() == key.reading else { return nil }
+        }
         return ComposedSegment(languageID: entry.languageID, reading: key.reading,
             value: covered.map(\.value).joined(), start: key.start, length: key.length,
             rawLength: covered.reduce(0) { $0 + $1.rawLength })
