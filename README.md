@@ -27,7 +27,7 @@
 
 ## 安裝與啟用
 
-最新版 **1.26.1211 build 1518** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **9.1 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1211-build-1518/UnifyIME-1.26.1211-build-1518-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1211-build-1518)
+最新版 **1.26.1216 build 1813** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **9.1 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1216-build-1813/UnifyIME-1.26.1216-build-1813-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1216-build-1813)
 
 1. 開啟下載的 DMG。
 2. 雙擊帶有全一輸入法圖示的 **「安裝全一輸入法」**，程式會自動安裝並啟動輸入法。
@@ -42,9 +42,11 @@
 
 ### 啟用本機選字模型
 
-在系統輸入法選單選擇 **「下載本機選字模型…」**，即可下載獨立執行環境和模型權重，首次下載合計約 **795 MB**。安裝視窗顯示下載階段、已下載大小和百分比，並提供取消操作。下載期間仍可使用規則排序。安裝驗證後，可從選單開關 **「使用本機 AI 輔助選字」**，排序與讀音校正在 Mac 上離線執行。
+在系統輸入法選單選擇 **「下載本機選字模型…」**。確認視窗會顯示下載大小，首次下載執行環境與權重合計約 **795 MB**。按 **「下載並安裝」** 或 Return 開始下載，按「取消」或 Esc 關閉確認視窗。
 
-要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1211-build-1518)
+安裝視窗顯示下載階段、已下載大小和百分比，並提供取消操作。下載期間仍可使用規則排序。安裝驗證後，可從選單開關 **「使用本機 AI 輔助選字」**，排序與讀音校正在 Mac 上離線執行。
+
+要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1216-build-1813)
 
 ```sh
 "$HOME/Library/Input Methods/全一輸入法.app/Contents/MacOS/UnifyIME" \
@@ -170,6 +172,10 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 可用 `--arch=arm64` 或 `--arch=x86_64` 指定架構，`--no-build` 使用 `dist` 中既有的 app。其餘參數請執行 `zsh pack.command --help`。設定 `UNIFYIME_SKIP_NOTARIZE=1` 只會產生檔名標示 `LOCAL-ONLY` 的本機用途版本。
 
 ## 最近修正與驗證
+
+### 1.26.1216 build 1813
+
+修正從系統輸入法選單下載本機模型時，確認視窗可能未出現在前景、無法按下「下載並安裝」的問題。選單關閉後，確認視窗會在目前的桌面取得鍵盤焦點。已安裝 build 1518 模型的使用者可沿用現有檔案。
 
 ### 1.26.1211 build 1518
 

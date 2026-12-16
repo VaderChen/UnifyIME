@@ -32,19 +32,16 @@ extension SessionCtl {
     }
 
     @objc private func downloadCommitModel(_ sender: Any?) {
-        guard CommitModelInstallPanel.shared.progressMenuTitle == nil,
-              let size = CommitModel.downloadSize else { return }
-        let alert = NSAlert()
-        alert.messageText = "下載本機選字模型"
-        alert.informativeText = "將從 GitHub 下載 \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))。安裝後，排序與讀音校正會在你的 Mac 上執行。"
-        alert.addButton(withTitle: "下載並安裝")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        CommitModelInstallPanel.shared.begin(from: nil)
+        // 先讓 IMK 結束系統選單回呼，再將視窗帶到前景。
+        DispatchQueue.main.async {
+            CommitModelInstallPanel.shared.confirmDownload()
+        }
     }
 
     @objc private func showModelInstallProgress(_ sender: Any?) {
-        CommitModelInstallPanel.shared.show()
+        DispatchQueue.main.async {
+            CommitModelInstallPanel.shared.show()
+        }
     }
 
     @objc private func installModelFromDirectory(_ sender: Any?) {

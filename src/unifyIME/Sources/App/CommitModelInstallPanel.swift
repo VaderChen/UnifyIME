@@ -10,7 +10,24 @@ final class CommitModelInstallPanel: NSObject {
     private let message = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
     private let button = NSButton(title: "取消", target: nil, action: nil)
+    private let downloadButton = NSButton(title: "下載並安裝", target: nil, action: nil)
     private lazy var panel = buildPanel()
+
+    func confirmDownload() {
+        guard job == nil else { show(); return }
+        guard let size = CommitModel.downloadSize, size > 0 else { return }
+        let amount = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        message.stringValue = "將從 GitHub 下載 \(amount)。安裝後，排序與讀音校正會在你的 Mac 上執行。"
+        progress.isHidden = true
+        downloadButton.isHidden = false
+        button.title = "取消"
+        show()
+    }
+
+    @objc private func startDownload() {
+        guard panel.isVisible, !downloadButton.isHidden else { return }
+        begin(from: nil)
+    }
 
     func begin(from directory: String?) {
         guard job == nil else { show(); return }
@@ -18,6 +35,8 @@ final class CommitModelInstallPanel: NSObject {
             DispatchQueue.main.async { CommitModelInstallPanel.shared.update(update) }
         }
         job = task
+        downloadButton.isHidden = true
+        progress.isHidden = false
         menuDescription = "本機模型安裝進度…"
         button.title = "取消"
         button.isEnabled = true
@@ -30,8 +49,9 @@ final class CommitModelInstallPanel: NSObject {
     }
 
     func show() {
-        panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     private func buildPanel() -> NSPanel {
@@ -41,6 +61,8 @@ final class CommitModelInstallPanel: NSObject {
         window.title = "本機 AI 輔助選字"
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
+        window.level = .floating
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.contentView = view
         window.center()
 
@@ -50,8 +72,12 @@ final class CommitModelInstallPanel: NSObject {
         progress.maxValue = 1
         button.target = self
         button.action = #selector(toggleButton)
+        button.keyEquivalent = "\u{1b}"
+        downloadButton.target = self
+        downloadButton.action = #selector(startDownload)
+        downloadButton.keyEquivalent = "\r"
 
-        for control in [message, progress, button] {
+        for control in [message, progress, button, downloadButton] {
             control.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(control)
         }
@@ -64,6 +90,8 @@ final class CommitModelInstallPanel: NSObject {
             progress.topAnchor.constraint(equalTo: view.topAnchor, constant: 82),
             button.trailingAnchor.constraint(equalTo: message.trailingAnchor),
             button.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
+            downloadButton.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -12),
+            downloadButton.centerYAnchor.constraint(equalTo: button.centerYAnchor),
         ])
         return window
     }
