@@ -2,9 +2,12 @@ import AppKit
 import Carbon
 import InputMethodKit
 final class NativeProbeClient: NSObject, IMKTextInput {
+ var visibleText = ""
  var inserted: [String] = []
  func insertText(_ text: Any?, replacementRange: NSRange) { inserted.append((text as? NSAttributedString)?.string ?? text as? String ?? "") }
- func setMarkedText(_ text: Any?, selectionRange: NSRange, replacementRange: NSRange) {}
+ func setMarkedText(_ text: Any?, selectionRange: NSRange, replacementRange: NSRange) {
+    visibleText = (text as? NSAttributedString)?.string ?? text as? String ?? ""
+ }
  func selectedRange() -> NSRange { NSRange(location: 0, length: 0) }
  func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
  func attributedSubstring(from range: NSRange) -> NSAttributedString? { nil }

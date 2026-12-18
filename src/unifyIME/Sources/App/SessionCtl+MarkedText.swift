@@ -8,11 +8,15 @@ extension SessionCtl {
     func updateMarkedText(_ client: Any!) {
         guard let input = client as? IMKTextInput else { return }
         prepareCommitModel(input)
+        renderMarkedText(input)
+    }
+
+    func renderMarkedText(_ input: IMKTextInput, preview: String? = nil, previewCursor: Int? = nil) {
         let snap = snapshot()
         let candidateEntries = snap.candidateEntries
         let candidates = candidateEntries.map(\.text)
         let displayed = snap.displayedSegments
-        let visibleText = snap.markedText
+        let visibleText = preview ?? snap.markedText
         let computedBaseCursorLocation = snap.presentation.cursorLocation
         let shouldLockDisplayCursor = basicCandidateWindowRequested && !candidates.isEmpty
         if shouldLockDisplayCursor {
@@ -24,8 +28,8 @@ extension SessionCtl {
         } else {
             lockedDisplayCursorLocation = nil
         }
-        let cursorLocation = snap.cursorLocation
-        let debugComposing = (text: snap.debugText, focus: snap.focusInfo)
+        let cursorLocation = previewCursor ?? snap.cursorLocation
+        let debugComposing = (text: preview ?? snap.debugText, focus: snap.focusInfo)
         let marked = NSMutableAttributedString(attributedString: visibleMarkedText(text: visibleText))
         if (candidateMode || basicCandidateWindowRequested), snap.selectedCandidateIndex > 0,
            candidateEntries.indices.contains(snap.selectedCandidateIndex) {
@@ -67,7 +71,7 @@ extension SessionCtl {
         appendRuntimeTrace("updateMarkedText composing=\(snap.markedText) primaryDisplay=\(primaryDisplayText) count=\(candidates.count) cursor=\(cursorLocation) lockedCursor=\(String(describing: lockedDisplayCursorLocation)) anchor=\(String(describing: anchor)) candidates=\(candidates.joined(separator: "|")) rawBuffer=\(rawInputBuffer)")
         if visibleText.isEmpty && displayed.isEmpty {
             imeDebugLog("updateMarkedText empty")
-            if let textClient = client as? NSTextInputClient {
+            if let textClient = input as? NSTextInputClient {
                 textClient.unmarkText()
             }
             CompositionPanelController.shared.hide()
@@ -171,6 +175,7 @@ extension SessionCtl {
     }
 
     func clearMarkedText(_ client: Any!) {
+        cancelCommitModelPreparation()
         traceState("clearMarkedText.before")
         basicCandidateWindowRequested = false
         guard let input = client as? IMKTextInput else { return }

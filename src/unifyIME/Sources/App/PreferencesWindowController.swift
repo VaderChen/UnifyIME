@@ -212,6 +212,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, W
         case "shiftLanguageToggleMode":
             guard let raw = value as? String, let mode = ShiftLanguageToggleMode(rawValue: raw) else { return false }
             shiftLanguageToggleMode = mode
+        case "modelPreviewDelay":
+            guard let raw = value as? String, let delay = Int(raw),
+                  ModelPreviewDelay.choices.contains(delay) else { return false }
+            ModelPreviewDelay.milliseconds = delay
         case "pause":
             guard let raw = value as? String, let mode = PauseRecognitionMode(rawValue: raw) else { return false }
             currentPauseRecognitionMode = mode
@@ -250,6 +254,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, W
             },
             "shiftLanguageToggleMode": ShiftLanguageToggleMode.allCases.map { ["value": $0.rawValue, "title": $0.title] },
             "alignment": CandidateCursorAlignment.allCases.map { ["value": $0.rawValue, "title": $0.title] },
+            "modelPreviewDelay": ModelPreviewDelay.choices.map { delay in
+                let title = delay == 0 ? "僅送出時修正" : "\(Double(delay) / 1000) 秒"
+                return ["value": String(delay), "title": title]
+            },
             "pause": PauseRecognitionMode.allCases.map { ["value": $0.rawValue, "title": "\($0.title) · \(Int(($0.interval * 1000).rounded())) ms"] },
             "chinese": [["value": "disabled", "title": "不使用"], ["value": "bopomofo", "title": "注音輸入"]],
             "english": [["value": "disabled", "title": "不使用"], ["value": "english", "title": "標準輸入"]],
@@ -260,6 +268,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, W
             "mcpConfiguration": MCPGuide.configuration, "mcpPrompt": MCPGuide.prompt,
             "shiftLanguageToggleMode": shiftLanguageToggleMode.rawValue,
             "values": ["engine": currentCandidateEngineMode.rawValue, "alignment": currentCandidateCursorAlignment.rawValue,
+                       "modelPreviewDelay": String(ModelPreviewDelay.milliseconds),
                        "pause": currentPauseRecognitionMode.rawValue, "chinese": language(chineseLanguageDefaultsKey, .bopomofo),
                        "english": language(englishLanguageDefaultsKey, .english), "japanese": CompositionLanguageSetting.disabled.rawValue],
             "version": Self.formattedBuildVersionString(),

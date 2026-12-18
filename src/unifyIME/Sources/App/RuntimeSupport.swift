@@ -217,6 +217,20 @@ enum CandidateCursorAlignment: String, CaseIterable {
     }
 }
 
+enum ModelPreviewDelay {
+    static let choices = [0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000]
+    private static let key = "UnifyIME.ModelPreviewDelayMilliseconds"
+
+    static var milliseconds: Int {
+        get {
+            guard let value = imeDefaults.object(forKey: key) as? Int,
+                  choices.contains(value) else { return 1500 }
+            return value
+        }
+        set { imeDefaults.set(newValue, forKey: key) }
+    }
+}
+
 enum PauseRecognitionMode: String, CaseIterable {
     case verySlow
     case slow

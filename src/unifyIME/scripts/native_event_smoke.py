@@ -47,6 +47,11 @@ injected = r'''
                 currentCandidateCursorAlignment = CandidateCursorAlignment(rawValue: row["mode"] as? String ?? "left") ?? .left
                 shiftLanguageToggleMode = ShiftLanguageToggleMode(rawValue: row["toggle_mode"] as? String ?? "disabled") ?? .disabled
                 shiftEnglishInputActive = false
+                let previousDelay = ModelPreviewDelay.milliseconds
+                if let delay = row["preview_ms"] as? Int { ModelPreviewDelay.milliseconds = delay }
+                defer {
+                    if row["preview_ms"] != nil { ModelPreviewDelay.milliseconds = previousDelay }
+                }
                 let client = NativeProbeClient()
                 let ctl = SessionCtl(server: nil, delegate: nil, client: nil)!
                 var states: [[String: Any]] = []
@@ -61,7 +66,7 @@ injected = r'''
                     let availablePhrases = vocab?.entries.filter { entry in
                         lexicon.compositionCandidates(reading: entry.reading, syllableCount: entry.syllables.count).contains(entry.surface)
                     }.map(\.surface) ?? []
-                    return ["action": action, "handled": handled, "english": shiftEnglishInputActive, "text": snap.markedText,
+                    return ["action": action, "handled": handled, "english": shiftEnglishInputActive, "text": snap.markedText, "visible": client.visibleText,
                         "committed": client.inserted.joined(), "has_composition": ctl.hasComposition,
                         "readings": ctl.allReadings, "pending": ctl.currentReading,
                         "cursor": ctl.currentCompositionCursorIndex(), "utf16_cursor": snap.cursorLocation,
@@ -129,6 +134,8 @@ injected = r'''
                     } else if action == "command-tab" { handled = ctl.didCommand(by: #selector(NSResponder.insertTab(_:)), client: client)
                     } else if action == "command-page-up" { handled = ctl.didCommand(by: #selector(NSResponder.pageUp(_:)), client: client)
                     } else if action == "wait" { RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+                    } else if action == "wait-preview" {
+                        RunLoop.current.run(until: Date().addingTimeInterval(1.65))
                     } else if action == "wait-model" {
                         let deadline = Date().addingTimeInterval(45)
                         while ctl.preparedCommitModel?.answer(until: .now()) == nil && Date() < deadline {
@@ -373,12 +380,17 @@ rows.extend([
         keys=['raw:su3cl3verygood', 'home', 'shift-end', 'enter', 'enter']),
 ])
 if options.model_app:
+    preview_keys = ['raw:a86z06y942/3ji3uvu84', 'flush']
     rows[:0] = [
         dict(row_id='commit-model-asynchronous',
              keys=['raw:su3cl3wu0fu4', 'flush', 'wait-model', 'enter'], expected='你好天氣'),
         dict(row_id='commit-model-punctuation',
              keys=['raw:su3cl3wu0fu4', 'shift:<', 'raw:su3cl3wu0fu4', 'flush', 'wait-model', 'enter'],
              expected='你好天氣，你好天氣'),
+        dict(row_id='idle-default', keys=preview_keys + ['wait', 'wait-preview', 'enter']),
+        dict(row_id='idle-short', preview_ms=500, keys=preview_keys + ['wait-model', 'wait', 'enter']),
+        dict(row_id='idle-off', preview_ms=0, keys=preview_keys + ['wait-preview', 'enter']),
+        dict(row_id='idle-edit', keys=preview_keys + ['wait', 'backspace', 'wait-preview']),
         dict(row_id='commit-model-manual-lock',
              keys=['raw:su3cl3wu0fu4', 'down', 'choose-alternative', 'wait', 'enter', 'enter']),
     ]
@@ -394,6 +406,17 @@ for row in rows:
     if row['row_id'] in ('commit-model-asynchronous', 'commit-model-punctuation'):
         prepared = next(s for s in states if s['action']=='wait-model')
         passed = prepared['model_prepared'] and last['committed']==row['expected'] and not last['has_composition']
+    elif row['row_id'] == 'idle-edit':
+        passed = last['visible'] != '麻煩再等我一下' and last['has_composition'] and not last['committed']
+    elif row['row_id'].startswith('idle-'):
+        initial, before_enter = states[1], states[-2]
+        corrected = '麻煩再等我一下'
+        expected = initial['visible'] if row['row_id'] == 'idle-off' else corrected
+        passed = (initial['visible'] != corrected and before_enter['visible'] == expected
+                  and before_enter['has_composition'] and not before_enter['committed']
+                  and last['committed'] == corrected and not last['has_composition'])
+        if row['row_id'] == 'idle-default':
+            passed = passed and states[2]['visible'] == initial['visible']
     elif row['row_id'] == 'commit-model-manual-lock':
         chosen = next(s for s in states if s['action']=='choose-alternative')
         passed = bool(chosen['chosen']) and chosen['chosen'] in last['committed'] and not last['model_prepared']

@@ -213,6 +213,7 @@ extension SessionCtl {
 
     override func handle(_ event: NSEvent!, client: Any!) -> Bool {
         guard let event else { return false }
+        if event.type == .keyDown { lastCompositionKeyTime = .now() }
         let startedAt = isRuntimeProfilingEnabled ? DispatchTime.now().uptimeNanoseconds : 0
         var processedCharacterCount = 0
         defer {

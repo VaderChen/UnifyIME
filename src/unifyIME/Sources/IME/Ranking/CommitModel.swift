@@ -214,6 +214,10 @@ final class CommitModel {
             done.leave()
         }
 
+        func notifyWhenReady(_ work: DispatchWorkItem) {
+            done.notify(queue: .main, work: work)
+        }
+
         func answer(until limit: DispatchTime) -> String? {
             guard done.wait(timeout: limit) == .success else { return nil }
             return lock.withLock { cancelled ? nil : result }

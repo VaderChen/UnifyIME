@@ -115,6 +115,8 @@ final class SessionCtl: IMKInputController, CandidateSelectionHandler {
     let rawReplayCacheLimit = 64
     var rawReplayStateCache: [String: MultiTargetCompositionState] = [:]
     var pendingCommitModelPreparation: DispatchWorkItem?
+    var lastCompositionKeyTime: DispatchTime?
+    var pendingModelPreview: DispatchWorkItem?
     var preparedCommitModel: CommitModel.Ticket?
     var cachedRawInputBuffer: String?
     var compositionUndoStack: [CompositionUndoSnapshot] = []
