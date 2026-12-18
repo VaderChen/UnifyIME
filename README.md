@@ -53,6 +53,14 @@
   commit-model-install "/path/to/model-parts"
 ```
 
+### 設定 AI 停頓修正
+
+此功能目前提供於開發版。
+
+啟用「使用本機 AI 輔助選字」後，停止輸入 **1.5 秒**，若 AI 有修正建議，就會更新尚未送出的組字。模型仍在運算時，結果會在完成後顯示。你可以繼續編輯，按 Enter 送出。繼續打字或開啟候選時，輸入法會取消待顯示的舊建議。
+
+在「偏好設定」→「輸入」→「AI 停頓修正」可選 0.5、1、1.5、2、2.5、3、4 或 5 秒。若想等到送出才套用 AI 建議，請選「僅送出時修正」。中英混打的「停頓辨識」可獨立調整。
+
 ## 基本操作
 
 輸入設定底部的「中英切換鍵」提供「關閉、左 SHIFT、右 SHIFT、全 SHIFT、左 ALT、右 ALT、左 CTRL、右 CTRL」，預設為「關閉」；ALT 即 Mac 的 Option，CTRL 即 Control，「全 SHIFT」表示左右任一側均可。選項依 macOS 重新對應後收到的按鍵辨識；若實體 ALT 被對應為 Control，應選擇對應側的 CTRL。
@@ -172,6 +180,10 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 可用 `--arch=arm64` 或 `--arch=x86_64` 指定架構，`--no-build` 使用 `dist` 中既有的 app。其餘參數請執行 `zsh pack.command --help`。設定 `UNIFYIME_SKIP_NOTARIZE=1` 只會產生檔名標示 `LOCAL-ONLY` 的本機用途版本。
 
 ## 最近修正與驗證
+
+### 開發版
+
+新增可調整的 AI 停頓修正。預設停頓 1.5 秒後更新組字，仍可繼續編輯。已安裝上一版模型的使用者可沿用現有檔案。[設定方式](#設定-ai-停頓修正)
 
 ### 1.26.1216 build 1813
 
