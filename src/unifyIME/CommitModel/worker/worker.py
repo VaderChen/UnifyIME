@@ -6,7 +6,7 @@ import sys
 import time
 
 import mlx.core as mx
-from mlx_lm import load
+from mlx_lm.utils import load_model
 import numpy as np
 from transformers import AutoTokenizer
 
@@ -36,8 +36,8 @@ class CommitRanker:
         else:
             self.large, self.large_tokenizer = self.light, self.light_tokenizer
         self.boundary = BoundaryCausal(self.light, self.light_tokenizer, PROMPT)
-        self.beam = PhraseBeam(CachedCausal(self.large, self.large_tokenizer, PROMPT),
-                               dictionary, assets / 'qwen3-phonetic-phrase-tokens', 6)
+        causal = self.boundary if self.large is self.light else CachedCausal(self.large, self.large_tokenizer, PROMPT)
+        self.beam = PhraseBeam(causal, dictionary, assets / 'qwen3-phonetic-phrase-tokens', 6)
         aliases = json.loads((assets / 'naer-frequency/compiled.json').read_text())['unambiguous_variants']
         self.spelling = ExistingSpelling(aliases)
         self.native_spelling = NativeSpellingProtection(resources, dictionary, context)
@@ -46,7 +46,8 @@ class CommitRanker:
 
     @staticmethod
     def load(path):
-        model, _ = load(str(path))
+        # 直接載入本機權重，省去通用載入器額外建立的分詞器與串流解碼器。
+        model, _ = load_model(path)
         tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
         return model, tokenizer
 
@@ -79,7 +80,7 @@ class CommitRanker:
             self.beam.stats['beam_skipped_confident'] += 1
             proposals = []
         else:
-            proposals = self.beam.ranked(left, readings, posterior, deadline)[:4]
+            proposals = self.beam.ranked(left, readings, posterior, deadline, prune_per_parent=True)[:4]
         words = list(dict.fromkeys(base + proposals))
         if native and native not in words and legal_path(native, readings, posterior, self.lattice.lex):
             words.append(native)
@@ -88,6 +89,7 @@ class CommitRanker:
         phonetic = [sum(row.get(char, -8.0) for row, char in zip(posterior, word))
                     / len(readings) for word in words]
         if words != base:
+            # 量化模型會依批次大小選用不同運算核心；整批重算才能保持分數一致。
             cached_scores = self.boundary.with_boundary(left, words)
         light, boundary = (values.tolist() for values in cached_scores)
         if confident(light, boundary, priors, phonetic, len(base), RANKING):

@@ -41,7 +41,7 @@ struct ReadingWalker {
             combined += tokens[end].rawValue
             let length = end - start + 1
             readings.append(tokens[end].rawValue)
-            let matches = lexicon.compositionMatches(readings: readings,
+            let matches = lexicon.compositionMatches(readings: readings, combinedReading: combined,
                                                      allowToneCompletion: allowToneCompletion)
             if matches.isEmpty {
                 if length == 1 {

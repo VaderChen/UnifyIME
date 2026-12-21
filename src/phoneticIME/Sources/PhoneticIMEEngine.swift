@@ -650,11 +650,14 @@ enum PhoneticIMECore {
         return merged
     }
 
+    // 隨版本封裝的設定只讀一次，保留環境變數即時覆寫的能力。
+    private static let configuredWindowLength = loadCandidateWindowLengthFromConfig()
+
     /// 候選排序使用的滑動窗口（以中文字音節計）。設定檔預設 6，
     /// 可用 UNIFYIME_CANDIDATE_WINDOW_LENGTH 覆寫，環境變數優先。
     private static var candidateWindowLength: Int {
         let environment = getenv("UNIFYIME_CANDIDATE_WINDOW_LENGTH").flatMap { Int(String(cString: $0)) }
-        let configured = environment ?? loadCandidateWindowLengthFromConfig()
+        let configured = environment ?? configuredWindowLength
         return min(max(configured, 2), 32)
     }
 

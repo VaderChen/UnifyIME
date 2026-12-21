@@ -45,6 +45,9 @@ class CachedCausal:
         self.prompt = prompt
         self.prefix_ids = self.encode(prompt)
         self.prefix_cache, self.prefix_hidden = self.prefill(self.prefix_ids)
+        self.last_left = ''
+        self.last_state = self.prefix_cache, self.prefix_hidden
+        self.first_logits = None
         self.reused = 0
         self.total = 0
 
@@ -64,17 +67,29 @@ class CachedCausal:
         return cache, hidden
 
     def start(self, left):
+        # 候選重排與詞路徑搜尋都從唯讀快照複製各自的狀態，只保留最近一段左文。
         self.total += 1
+        if left == self.last_left:
+            self.reused += 1
+            return self.last_state
         ids = self.encode(self.prompt + left)
         if ids[:len(self.prefix_ids)] != self.prefix_ids:
-            return self.prefill(ids)
-        self.reused += 1
-        if len(ids) == len(self.prefix_ids):
-            return self.prefix_cache, self.prefix_hidden
-        cache = select_cache_rows(self.prefix_cache, mx.array([0]))
-        return self.prefill(ids[len(self.prefix_ids):], cache)
+            state = self.prefill(ids)
+        else:
+            self.reused += 1
+            state = self.prefix_cache, self.prefix_hidden
+            if len(ids) > len(self.prefix_ids):
+                cache = select_cache_rows(self.prefix_cache, mx.array([0]))
+                state = self.prefill(ids[len(self.prefix_ids):], cache)
+        self.last_left, self.last_state = left, state
+        self.first_logits = None
+        return state
 
     def next_logits(self, hidden):
+        if hidden is self.last_state[1]:
+            if self.first_logits is None:
+                self.first_logits = self.project(hidden).astype(mx.float32)
+            return self.first_logits
         return self.project(hidden).astype(mx.float32)
 
     def scores(self, left, candidates):
@@ -144,7 +159,8 @@ class BoundaryCausal(CachedCausal):
             shift += len(row)
             endings.append(shift - 1)
         endings = mx.array(endings)
-        boundary = mx.logsumexp(logits[endings][:, self.end_ids], axis=-1) - total[endings]
+        # 一次取出句尾標點的分數，避免複製每個句尾的整張詞表。
+        boundary = mx.logsumexp(logits[endings[:, None], self.end_ids], axis=-1) - total[endings]
         if subsequent:
             source, target = map(mx.array, zip(*subsequent))
             more = (logits[source, target] - total[source]).tolist()
@@ -241,10 +257,14 @@ class PathStep:
 
 
 def merge_previous(paths):
+    rows = [path.parent_row for path in paths]
+    # 同批產生的候選可直接選列，不必逐層切片再串接。
+    parent = paths[0].parent_cache
+    if all(path.parent_cache is parent for path in paths):
+        return select_cache_rows(parent, mx.array(rows))
     batch_cache = []
-    for layer in range(len(paths[0].parent_cache)):
+    for layer in range(len(parent)):
         states = [path.parent_cache[layer] for path in paths]
-        rows = [path.parent_row for path in paths]
         if isinstance(states[0], KVCache):
             offset = states[0].offset
             if any(state.offset != offset for state in states):

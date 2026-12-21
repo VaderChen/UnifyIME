@@ -1,6 +1,8 @@
 """在既有注音詞庫中尋找合法候選路徑。"""
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from functools import lru_cache
+from heapq import nsmallest
 import math
 import re
 import struct
@@ -9,7 +11,7 @@ import numpy as np
 
 BOUNDARY = 1
 HISTORY = 0xffffffffffff
-MASKS = (0xffffffff, 0xffffffffffff, 0xffffffffffffffff)
+PREFIX_MASKS = (0xffff, 0xffffffff, HISTORY)
 HAN = re.compile(r'[\u3400-\u9fff]+')
 
 
@@ -33,23 +35,59 @@ class CharacterContext:
                 raise ValueError('字元計數表格式無效')
             self.total, = struct.unpack('<Q', header[8:])
             pairs = np.fromfile(source, dtype='<u8').reshape(-1, 2)
-        self.counts = {int(gram): int(count) for gram, count in pairs}
-        if not self.total or not self.counts:
+        if not self.total or not len(pairs):
             raise ValueError('字元計數表為空')
 
-    @lru_cache(maxsize=500_000)
-    def log_probability(self, gram):
-        unigram = gram & 0xffff
-        value = (self.counts.get(unigram, 0) + 0.1) / self.total
-        for mask in MASKS:
-            key = gram & mask
-            prefix = key >> 16
+        # 保留原始整數格式，避免為數百萬筆計數各自建立 Python 物件。
+        # 每字 16 位元，由末字往前做穩定基數排序。重複鍵仍採用最後一筆。
+        digits = pairs.view('<u2')[:, :4]
+        order = np.argsort(digits[:, 0], kind='stable')
+        for i in range(1, 4):
+            order = order[np.argsort(digits[order, i], kind='stable')]
+        self.keys = memoryview(pairs[order, 0])
+        self.counts = memoryview(pairs[order, 1])
+        stop = bisect_left(self.keys, 1 << 16)
+        self.unigrams = [0.1 / self.total] * (1 << 16)
+        for key, count in zip(self.keys[:stop], self.counts[:stop]):
+            self.unigrams[key] = (count + 0.1) / self.total
+
+    def count(self, key):
+        i = bisect_right(self.keys, key) - 1
+        return self.counts[i] if i >= 0 and self.keys[i] == key else 0
+
+    @lru_cache(maxsize=16_384)
+    def followers(self, prefix):
+        count = self.count(prefix)
+        if not count:
+            return None
+        prior = 8 + 1.8 * math.sqrt(count)
+        base = prefix << 16
+        start = bisect_left(self.keys, base)
+        stop = bisect_right(self.keys, base | 0xffff, start)
+        return base, start, stop, prior, count + prior
+
+    @lru_cache(maxsize=8192)
+    def transitions(self, history):
+        # 相同前文的所有候選共用計數範圍與平滑係數。
+        result = []
+        for mask in PREFIX_MASKS:
+            prefix = history & mask
             if not prefix:
                 break
-            count = self.counts.get(prefix, 0)
-            if count:
-                prior = 8 + 1.8 * math.sqrt(count)
-                value = (self.counts.get(key, 0) + prior * value) / (count + prior)
+            entry = self.followers(prefix)
+            if entry is not None:
+                result.append(entry)
+        return result
+
+    @lru_cache(maxsize=131_072)
+    def log_probability(self, gram):
+        unigram = gram & 0xffff
+        value = self.unigrams[unigram]
+        for base, start, stop, prior, denominator in self.transitions(gram >> 16):
+            key = base | unigram
+            i = bisect_right(self.keys, key, start, stop) - 1
+            count = self.counts[i] if i >= start and self.keys[i] == key else 0
+            value = (count + prior * value) / denominator
         return math.log(value)
 
 
@@ -67,7 +105,7 @@ class LatticePaths:
         for start, paths_at_start in enumerate(paths[:-1]):
             if not paths_at_start:
                 continue
-            prefixes = sorted(paths_at_start.items(), key=lambda item: (-item[1][0], item[0]))[:self.width]
+            prefixes = nsmallest(self.width, paths_at_start.items(), key=lambda item: (-item[1][0], item[0]))
             combined = ''
             for end in range(start + 1, min(start + 8, len(readings)) + 1):
                 combined += readings[end - 1]
@@ -78,11 +116,16 @@ class LatticePaths:
                     for char in posterior[start]:
                         words.setdefault(char, 0)
                 for rank, (word, frequency) in enumerate(words.items()):
-                    symbols = tuple(map(ord, word))
+                    if length == 1:
+                        symbols = (ord(word),)
+                        local = -0.8 * math.log1p(rank) + self.weight * posterior[start].get(word, -7.0)
+                    else:
+                        symbols = tuple(map(ord, word))
+                        prior = min(2, 0.35 * math.log1p(frequency)) - 0.8
+                        sound = sum(posterior[start + i].get(char, -7.0) for i, char in enumerate(word))
+                        local = prior + self.weight * sound
                     if max(symbols) > 0xffff:
                         continue
-                    prior = -0.8 * math.log1p(rank) if length == 1 else min(2, 0.35 * math.log1p(frequency)) - 0.8
-                    local = prior + self.weight * sum(posterior[start + i].get(char, -7.0) for i, char in enumerate(word))
                     for text, (prefix_score, history) in prefixes:
                         score = prefix_score + local
                         for symbol in symbols:
@@ -96,7 +139,7 @@ class LatticePaths:
             paths_at_start.clear()
         final = [(text, value + self.log_probability(history << 16 | BOUNDARY))
                  for text, (value, history) in paths[-1].items()]
-        return sorted(final, key=lambda item: (-item[1], item[0]))[:limit]
+        return nsmallest(limit, final, key=lambda item: (-item[1], item[0]))
 
 
 def legal_path(baseline, readings, posterior, dictionary):
@@ -145,7 +188,7 @@ class NativeSpellingProtection:
 
     def __init__(self, resources, dictionary, context):
         self.dictionary = dictionary
-        self.context = context.counts
+        self.context = context
         self.usage = {}
         with (resources / 'context_usage.tsv').open(encoding='utf-8') as source:
             for line in source:
@@ -170,7 +213,7 @@ class NativeSpellingProtection:
         return []
 
     def count(self, word):
-        return self.context.get(int.from_bytes(word.encode('utf-16-be'), 'big'), 0)
+        return self.context.count(int.from_bytes(word.encode('utf-16-be'), 'big'))
 
     def preserve(self, left, readings, selected, native, lattice_top):
         if (len(selected) != len(native) or len(selected) != len(readings)

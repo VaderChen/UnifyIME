@@ -164,9 +164,13 @@ def combine_posteriors(left, right):
         return left or right
     if len(left) != len(right):
         raise ValueError('兩個注音模型的音節數不一致')
-    return [{word: float(np.logaddexp(a.get(word, -math.inf), b.get(word, -math.inf))) - math.log(2)
-             for word in sorted(a.keys() | b.keys())}
-            for a, b in zip(left, right)]
+    combined = []
+    for a, b in zip(left, right):
+        words = sorted(a.keys() | b.keys())
+        scores = np.logaddexp([a.get(word, -math.inf) for word in words],
+                              [b.get(word, -math.inf) for word in words]) - math.log(2)
+        combined.append(dict(zip(words, scores.tolist())))
+    return combined
 
 
 class ConsensusPronunciation:
@@ -177,7 +181,9 @@ class ConsensusPronunciation:
         readings = vocabulary['readings']
         candidates = {reading: {chars[i] for i in indices if i} for reading, indices in zip(readings, project)}
         for reading, words in dictionary.items():
-            candidates.setdefault(reading, set()).update(word for word in words if len(word) == 1)
+            for word in words:
+                if len(word) == 1:
+                    candidates.setdefault(reading, set()).add(word)
         self.sloth = Sloth(assets, candidates)
         self.pumpkin = Pumpkin(assets, readings, candidates)
         self.max_slots = self.pumpkin.max_slots

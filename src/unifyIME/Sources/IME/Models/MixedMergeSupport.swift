@@ -395,7 +395,7 @@ enum MixedCompositionResolver {
 
     /// 短英文與數個完整注音重疊時，以緊接的聲調及現有詞庫確認組字範圍。
     private static func alignedPhoneticPhraseRanges(rawBuffer: String, offsets: [Int], rawUnits: [String],
-        readings: [String], english: [RawSpanCoverage], weights: [String: [String: Double]]) -> Set<Range<Int>> {
+        readings: [String], english: [RawSpanCoverage], weights: [String: LexiconStore.ReadingWeights]) -> Set<Range<Int>> {
         let keys = Array(rawBuffer.utf8)
         // 非 ASCII 字元的陣列位置與原始按鍵範圍不同。
         guard keys.count == rawBuffer.count else { return [] }

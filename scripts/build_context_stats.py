@@ -12,6 +12,69 @@ import re
 HAN = re.compile(r"[\u3400-\u9fff]+")
 MOE_TAGS = {"名": "NOUN", "動": "VERB", "副": "ADV", "形": "ADJ", "介": "ADP",
             "代": "PRON", "連": "CCONJ", "綴": "PART", "助": "PART", "嘆": "INTJ"}
+RESOURCES = Path(__file__).resolve().parents[1] / "src/unifyIME/Resources"
+
+
+def readings_by_word(resources):
+    readings = defaultdict(set)
+    for name in ("common_map.tsv", "phrase_map.tsv"):
+        with (resources / name).open(encoding="utf-8") as source:
+            for line in source:
+                reading, word, *_ = line.rstrip("\n").split("\t")
+                if 1 <= len(word) <= 8:
+                    readings[word].add(reading)
+    return readings
+
+
+def corrupted_subtitle(word, observed, written):
+    # 字幕有部分 Big5 位元組被當成 GBK。只排除能往返、還原後有多次
+    # 實例，且原字串的每個字都未在獨立語料出現的觀測。不可轉移次數。
+    if any(c in observed for c in word):
+        return False
+    try:
+        restored = word.encode("gbk").decode("big5")
+        return (restored != word and restored.encode("big5").decode("gbk") == word
+                and written[restored] >= 3)
+    except UnicodeError:
+        return False
+
+
+def association_scores(frequencies, minimum, prior=1):
+    total = Counter()
+    for word, count in frequencies.items():
+        for c in word:
+            total[c] += count
+    token_mass = sum(frequencies.values())
+    char_mass = sum(total.values())
+    scores = {}
+    for w, n in frequencies.items():
+        if 2 <= len(w) <= 8 and n >= minimum:
+            association = math.log(n / token_mass) - sum(math.log(total[c] / char_mass) for c in w)
+            bound = 500 * (len(w) - 1)
+            scores[w] = round(max(-bound, min(bound, association * 120)) * n / (n + prior))
+    return scores, total
+
+
+def usage_evidence(spoken, examples, readings, titles, tags):
+    compounds, total = association_scores(spoken, 8)
+    # 只保存輸入法可用的詞形統計。計算背景機率時仍包含所有正常斷詞。
+    compounds = {w: n for w, n in compounds.items() if w in readings}
+    menu = {w: n for w, n in spoken.items() if len(w) == 1 or w in readings}
+    # 例句與字幕各自計算結合度。只補足未見的詞，避免把兩種文本的斷詞率混用。
+    # 辭典常為解釋一個詞而寫例句，以字幕的最低次數作為先驗，降低少量例句的影響。
+    written, _ = association_scores(examples, 3, prior=8)
+    scale = math.sqrt(sum(spoken.values()) / max(1, sum(examples.values())))
+    for word, count in examples.items():
+        if (count < 3 or word in spoken or len(readings.get(word, ())) != 1
+                or (word not in titles and word not in tags) or "PROPN" in tags.get(word, {})):
+            continue
+        if len(word) > 1:
+            if written.get(word, 0) <= 0:
+                continue
+            compounds[word] = written[word]
+        # 兩份語料大小差距甚大。只按比例的平方根補足候選窗先驗。
+        menu[word] = round(count * scale)
+    return compounds, menu, total
 
 
 def words(text):
@@ -40,6 +103,7 @@ def main():
     parser.add_argument("--treebank", required=True, type=Path)
     parser.add_argument("--moedict", required=True, type=Path)
     parser.add_argument("--subtitles", required=True, type=Path)
+    parser.add_argument("--resources", type=Path, default=RESOURCES)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     tags = defaultdict(Counter)
@@ -56,12 +120,16 @@ def main():
             sentence = []
     labels = {w: v.most_common(1)[0][0] for w, v in tags.items()}
     texts = []
+    example_texts = []
+    titles = set()
     for entry in json.loads(lzma.decompress(args.moedict.read_bytes())):
+        titles.add(entry["title"])
         seen_tags = Counter()
         for reading in entry.get("heteronyms", []):
             for definition in reading.get("definitions", []):
                 texts.append(definition.get("def", ""))
                 texts.extend(definition.get("example", []))
+                example_texts.extend(definition.get("example", []))
                 tag = MOE_TAGS.get(definition.get("type"))
                 if tag:
                     seen_tags[tag] += 1
@@ -101,14 +169,15 @@ def main():
             local_roles[before, labels[word], labels[after]] += 1
             roles_without_right[before, labels[word]] += 1
 
+    readings = readings_by_word(args.resources)
+    observed = set("".join(freq))
     spoken = Counter()
-    total = Counter()
     for line in args.subtitles.read_text().splitlines():
         word, count = line.rsplit(" ", 1)
-        if HAN.fullmatch(word):
+        if HAN.fullmatch(word) and not corrupted_subtitle(word, observed, freq):
             spoken[word] += int(count)
-            for character in word:
-                total[character] += int(count)
+    examples = Counter(w for w in words("\n".join(example_texts)) if HAN.fullmatch(w))
+    compounds, menu, total = usage_evidence(spoken, examples, readings, titles, tags)
 
     tag_counts = Counter()
     for counts in right.values():
@@ -125,8 +194,6 @@ def main():
         return ",".join(f"{tag}:{round(10 * math.log((counts.get(tag, 0) + 16 * prob) / ((n + 16) * prob)))}"
                         for tag, prob in sorted(prior.items()))
 
-    token_mass = sum(spoken.values())
-    char_mass = sum(total.values())
     with args.output.open("w", encoding="utf-8") as out:
         for w in sorted(labels.keys() | total.keys()):
             if not HAN.fullmatch(w):
@@ -137,14 +204,11 @@ def main():
             # 估計該字單獨成詞相對於出現在詞內的機率。稀少觀測退回低先驗。
             independent = round(10 * math.log((spoken[w] + 1) / (total[w] + 1000)))
             out.write("\t".join([w, labels.get(w, ""), str(independent), str(freq[w]), encode_right(w)]) + "\n")
-        for w, n in sorted(spoken.items()):
-            if 2 <= len(w) <= 8 and n >= 8:
-                association = math.log(n / token_mass) - sum(math.log(total[c] / char_mass) for c in w)
-                bound = 500 * (len(w) - 1)
-                out.write(f"+{w}\t{round(max(-bound, min(bound, association * 120)) * n / (n + 1))}\n")
+        for w, score in sorted(compounds.items()):
+            out.write(f"+{w}\t{score}\n")
         for (word, before, after), n in sorted(contexts.items()):
             out.write(f"@{word}\t{before}\t{after}\t{n}\n")
-        for word, n in sorted(spoken.items()):
+        for word, n in sorted(menu.items()):
             if 1 <= len(word) <= 8:
                 out.write(f"${word}\t{n}\n")
         for (before, role, after), n in sorted(local_roles.items()):

@@ -50,6 +50,5 @@ struct TraditionalChineseProvider: LanguageProvider {
     func prewarm() {
         _ = lexicon.phraseCandidateMap.count
         _ = lexicon.commonCharacterMap.count
-        _ = lexicon.readingPrefixes.count
     }
 }

@@ -2,6 +2,64 @@ import Foundation
 
 /// 只比較同一個已解碼音節的合法候選。個人確認、讀音和詞段邊界由呼叫端處理。
 enum ChineseUsageContext {
+    // 只讀取已篩選的繁中相鄰字統計，不需啟動 AI 或載入完整模型。
+    private struct PairIndex {
+        var scores: [UInt32: UInt8] = [:]
+        var polyphonic: Set<UInt32> = []
+    }
+
+    private static let pairs: PairIndex = {
+        guard let url = LexiconStore.resourceURL(named: "usage_pairs", ext: "bin"),
+              let data = try? Data(contentsOf: url), data.count >= 12,
+              data.starts(with: "UTWPAIR2".utf8) else { return PairIndex() }
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            let count = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
+            let start = 12 + 2 * Int(count)
+            guard start <= bytes.count, (bytes.count - start).isMultiple(of: 5) else { return PairIndex() }
+            var result = PairIndex()
+            result.polyphonic.reserveCapacity(Int(count))
+            for offset in stride(from: 12, to: start, by: 2) {
+                let key = bytes.loadUnaligned(fromByteOffset: offset, as: UInt16.self)
+                result.polyphonic.insert(UInt32(UInt16(littleEndian: key)))
+            }
+            result.scores.reserveCapacity((bytes.count - start) / 5)
+            for offset in stride(from: start, to: bytes.count, by: 5) {
+                let key = bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                result.scores[UInt32(littleEndian: key)] = bytes[offset + 4]
+            }
+            return result
+        }
+    }()
+
+    struct Neighbors {
+        private let left: UInt32
+        private let right: UInt32
+        private let referenceScore: Int
+
+        init?(_ context: CandidateSelectionContext) {
+            guard let reference = context.referenceSurface, reference.count == 1,
+                  let scalar = reference.unicodeScalars.first?.value, scalar <= 0xffff else { return nil }
+            let previous = context.precedingValues.last?.unicodeScalars.last?.value ?? 0
+            let next = context.followingValue?.unicodeScalars.first?.value ?? 0
+            left = previous <= 0xffff ? previous << 16 : 0
+            right = next <= 0xffff ? next : 0
+            guard left != 0 || right != 0 else { return nil }
+            referenceScore = Self.score(left, scalar, right)
+        }
+
+        private static func score(_ left: UInt32, _ middle: UInt32, _ right: UInt32) -> Int {
+            let before = left == 0 ? 0 : Int(pairs.scores[left | middle] ?? 0)
+            let after = right == 0 ? 0 : Int(pairs.scores[middle << 16 | right] ?? 0)
+            return before + after
+        }
+
+        func bonus(for word: String) -> Double {
+            guard let value = word.unicodeScalars.first?.value, value <= 0xffff,
+                  !pairs.polyphonic.contains(value) else { return 0 }
+            return Double(min(140, max(0, Self.score(left, value, right) - referenceScore)))
+        }
+    }
+
     private struct Profile {
         let count: Int
         let independent: Double

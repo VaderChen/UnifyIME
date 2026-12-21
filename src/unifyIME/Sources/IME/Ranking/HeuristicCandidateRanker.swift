@@ -2,7 +2,13 @@ import Foundation
 
 struct HeuristicCandidateRanker: UnifiedCandidateRanker {
     private static let phraseStats = LexiconStore.loadPhraseContextStats()
-    private static let spanCalibration: [String: [Int: Double]] = {
+    // 絕大部分讀音只有一種跨度，共用索引以免為每一筆詞另外配置字典。
+    private struct Span: Hashable {
+        let reading: String
+        let length: Int
+    }
+
+    private static let spanCalibration: [Span: Double] = {
         // 每個詞形只計一次，異讀不能重複增加字的背景頻率。
         let words = phraseStats.surfaceWeights.filter {
             $0.value > 0 && (2...8).contains($0.key.count) && LexiconStore.isDisplayableCandidate($0.key)
@@ -18,7 +24,7 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
             }
         }
         guard wordMass > 0, characterMass > 0 else { return [:] }
-        var result: [String: [Int: Double]] = [:]
+        var result = [Span: Double](minimumCapacity: words.count)
         for (reading, candidates) in phraseStats.readingSurfaceWeights {
             var references: [Int: (String, Double)] = [:]
             for (word, weight) in candidates where weight > 0 && words[word] != nil {
@@ -42,7 +48,7 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
                 }
                 let referenceCorpus = min(log10(weight + 1) * 120, 500) * Double(length)
                 // 相同讀音與跨度扣除同一基準，同音候選分差不變。
-                result[reading, default: [:]][length] = evidence - referenceCorpus
+                result[Span(reading: reading, length: length)] = evidence - referenceCorpus
             }
         }
         return result
@@ -53,27 +59,29 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
             reading: unit.readingOrToken, surface: unit.surface)
         let preference = PersonalVocabularyStore.bonus(language: unit.languageID,
             reading: unit.readingOrToken, surface: unit.surface)
-        return score(unit: unit, count: count, preference: preference, context: context)
+        return score(unit: unit, count: count, preference: preference, context: context,
+                     neighbors: ChineseUsageContext.Neighbors(context))
     }
 
     func scores(units: [CandidateUnit], context: CandidateSelectionContext) -> [Double] {
-        // 同一讀音只讀一次彙整紀錄，避免每個候選重建整張詞頻表。
-        struct Key: Hashable { let language: String; let reading: String }
-        var counts: [Key: [String: Int]] = [:]
-        var preferences: [Key: [String: Int]] = [:]
+        guard let first = units.first else { return [] }
+        // 分詞及候選窗通常整批同音。查一次使用紀錄與個人詞庫，省去逐字建立兩層索引。
+        guard units.allSatisfy({ $0.languageID == first.languageID && $0.readingOrToken == first.readingOrToken })
+        else { return units.map { score(unit: $0, context: context) } }
+        let counts = UserFrequencyStore.frequencyMap(languageID: first.languageID, reading: first.readingOrToken)
+        let preferences: [String: Int] = first.languageID == "zh-Hant"
+            ? PersonalVocabularyStore.entries(reading: first.readingOrToken).reduce(into: [:]) {
+                $0[$1.surface] = $1.priority
+            } : [:]
+        let neighbors = ChineseUsageContext.Neighbors(context)
         return units.map { unit in
-            let key = Key(language: unit.languageID, reading: unit.readingOrToken)
-            if counts[key] == nil {
-                counts[key] = UserFrequencyStore.frequencyMap(languageID: key.language, reading: key.reading)
-                preferences[key] = key.language == "zh-Hant"
-                    ? PersonalVocabularyStore.entries(reading: key.reading).reduce(into: [:]) { $0[$1.surface] = $1.priority } : [:]
-            }
-            return score(unit: unit, count: counts[key]?[unit.surface] ?? 0,
-                preference: Double(preferences[key]?[unit.surface] ?? 0), context: context)
+            score(unit: unit, count: counts[unit.surface] ?? 0,
+                  preference: Double(preferences[unit.surface] ?? 0), context: context, neighbors: neighbors)
         }
     }
 
-    private func score(unit: CandidateUnit, count: Int, preference: Double, context: CandidateSelectionContext) -> Double {
+    private func score(unit: CandidateUnit, count: Int, preference: Double, context: CandidateSelectionContext,
+                       neighbors: ChineseUsageContext.Neighbors?) -> Double {
         // 單字的累計選取次數不含相鄰詞。句中只讓它提供一級名次的加分，
         // 單獨選字與整詞學習仍可反映累計次數。
         let learnedSingleInSentence = unit.languageID == "zh-Hant" && unit.spanLength == 1
@@ -83,7 +91,9 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         // 語料證據按涵蓋字數計入，避免每多切一個詞就多領固定獎勵。
         // 同音排序只在此計分，呼叫端不得再加使用紀錄或個人偏好。
         let lexiconReading = unit.lexiconReading ?? unit.readingOrToken
-        let phraseWeight = Self.phraseStats.readingSurfaceWeights[lexiconReading]?[unit.surface]
+        // 單音節不套用整詞權重，略過重複的整詞表查詢。
+        let phraseWeight = unit.spanLength > 1
+            ? Self.phraseStats.readingSurfaceWeights[lexiconReading]?[unit.surface] : nil
         let weight = phraseWeight ?? 0
         let matchesSpan = unit.languageID == "zh-Hant" && unit.surface.count == unit.spanLength
         // 只有擴充詞庫收錄、沒有詞頻的詞，順位先驗退一席。保留候選及選取學習。
@@ -94,8 +104,8 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         let corpusBonus = matchesSpan
             && unit.spanLength > 1 && weight.isFinite && weight > 0
             ? min(log10(weight + 1.0) * 120.0, 500.0) * Double(unit.spanLength) : 0.0
-        let calibration = matchesSpan
-            ? Self.spanCalibration[lexiconReading]?[unit.spanLength] ?? 0 : 0
+        let calibration = matchesSpan && unit.spanLength > 1
+            ? Self.spanCalibration[Span(reading: lexiconReading, length: unit.spanLength)] ?? 0 : 0
         // 每補出一個聲調均有成本，不能把近似整詞當成精確讀音命中。
         let toneCost = Double(unit.inferredToneCount) * 120.0
         // 補調另承擔低頻語料的不確定性；上界與分詞結合度相同，
@@ -111,6 +121,11 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
                 let localRole = ChineseUsageContext.contextualRoleBonus(for: unit.surface, relativeTo: reference,
                     left: context.precedingValues.last, right: context.followingValue)
                 usageContext = max(usageContext, localRole)
+                // 同一音節只取最強的上下文證據，以免把詞性和相鄰詞頻重複加分。
+                if unit.surface != reference, unit.baseRank < 11, unit.inferredToneCount == 0,
+                   let neighbors {
+                    usageContext = max(usageContext, neighbors.bonus(for: unit.surface))
+                }
             } else if unit.surface != reference, let association = ChineseUsageContext.association(for: unit.surface) {
                 // 同音、同跨度才比較日常詞的結合度，保留人名及專詞的明確選取。
                 let baseline = max(0, ChineseUsageContext.association(for: reference) ?? 0)

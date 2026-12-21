@@ -62,6 +62,14 @@ Wikidata 的主命名空間結構化資料依 [CC0](https://www.wikidata.org/wik
 
 GSD 與 FrequencyWords 詞頻資料採 CC BY-SA 4.0。本專案將兩者轉換成統計欄位並與辭典觀測彙整，產生的統計表依相同授權提供。[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
+### 台灣常用字詞與字幕編碼
+
+字幕詞頻表含有部分以 GBK 誤讀的 Big5 文字。建表時會先核對教育部釋義、例句和 GSD 訓練集。只有當原詞的每個字都未在這些文本中出現、位元組可來回轉換，而且還原後的詞至少出現三次，才略過這筆字幕觀測。可疑次數不轉給其他字，也不會因此刪除原有字詞。
+
+對於字幕未收錄的詞，建表程式會另外統計教育部例句。至少出現三次、在現有字庫中只有一組讀音，並有辭典詞目或 GSD 斷詞支持的字詞，才會補充候選窗的排序依據。GSD 曾標為專名的詞不補分。多字詞還須在例句中呈現正結合度。以例句觀測次數 `n` 計算權重，將結合度乘上 `n / (n + 8)`，避免少數例句推高生僻詞。候選窗的例句次數則乘上字幕總詞數與例句總詞數之比的平方根。
+
+建表程式預設讀取 `src/unifyIME/Resources` 下的 `common_map.tsv`、`phrase_map.tsv`。多字詞的結合度與候選窗統計只保留字庫可用的詞形。更新字庫後請一併重建統計表。新版表補上 504 個單字與 3,897 個多字詞的例句證據，並排除 986 個單字的可疑字幕詞頻。原始字庫、讀音權重及個人選字紀錄均保留。
+
 在 macOS 準備上述版本的 `zh_gsd-ud-train.conllu`、`zh_tw_50k.txt` 與既有的萌典快照後，可在專案根目錄重建。斷詞使用系統 ICU 的繁中詞界規則，跨系統版本可能出現差異。
 
 ```sh
@@ -70,6 +78,19 @@ python3 scripts/build_context_stats.py \
   --subtitles zh_tw_50k.txt \
   --moedict data/lexicon-import/moedict.json.xz \
   --output src/unifyIME/Resources/context_usage.tsv
+python3 src/unifyIME/scripts/context_usage_smoke.py
+```
+
+### 相鄰字統計
+
+`src/unifyIME/Resources/usage_pairs.bin` 取自 [agentlans/traditional-chinese](https://huggingface.co/datasets/agentlans/traditional-chinese)，沿用 [ODC Attribution 1.0](https://opendatacommons.org/licenses/by/1-0/)。原始分片資訊見本機模型的 `phonetic-training.json`。這份衍生資料只含常見相鄰漢字的對數分數，以及從正式讀音詞庫整理的多音字索引。它不會新增詞條或改寫選字紀錄。
+
+下載並安裝同版模型後，可用下列指令重建。一般建置使用已附的統計檔，未安裝模型也可使用。
+
+```sh
+python3 scripts/build_usage_pairs.py \
+  "$HOME/Library/Application Support/UnifyIME/CommitModel/76658a7653618590e589c8865a9d29fba6adb8a9f3c954e0e6599f8e50d002b3/context_counts.bin" \
+  src/unifyIME/Resources/usage_pairs.bin
 ```
 
 ## 混打用英文詞頻
