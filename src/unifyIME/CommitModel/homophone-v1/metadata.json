@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "sha256": "09b544d69df015b970117e747fed98e55ad2c51330a71d18896019d0402b2c81",
+  "masked_sha256": "eae2384b47c3d0aad7f39accf9e0b2b377baa97c9535b707938f16155d41e246",
+  "inputs": {
+    "pumpkin/onnx/slim/laya.one.next.slim.onnx": "2e384fd4933c82622092afe2f168cee7ae492ac0384b1177649d932e2b258f13",
+    "sloth-onnx/onnx/model_quantized.onnx": "2bcb9ec6564c14858b4063ed87804921a42d5aacd553cfafe7afb93358ccfa0f",
+    "context_counts.bin": "dd43d7d5c6bd5696fad2a44c7abe202ef61008133199af61a3e15345c3f209d5"
+  },
+  "source": "https://huggingface.co/datasets/agentlans/traditional-chinese",
+  "license": "ODC Attribution 1.0",
+  "reference": "phonetic-training.json",
+  "training_sha256": "cb3e1a8ecd9c94cd5c82135aea5804d08a8a05c83ddeb71bfaabbbb40dcff6cf",
+  "labels_sha256": "265f316627b45b44ec3c6cc04b6df4fe99fd0e3d181c2e8b404c9bbee81f3c55",
+  "train_positions": 90059,
+  "validation_positions": 9843,
+  "seed": 72,
+  "note": "從三份繁中分片取得已對齊讀音的獨立短句，訓練資料不含測試文章。輸入僅為候選特徵，權重未儲存文字。"
+}

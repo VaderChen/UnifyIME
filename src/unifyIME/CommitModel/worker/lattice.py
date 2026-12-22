@@ -1,6 +1,6 @@
 """在既有注音詞庫中尋找合法候選路徑。"""
+from array import array
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
 from functools import lru_cache
 from heapq import nsmallest
 import math
@@ -15,16 +15,51 @@ PREFIX_MASKS = (0xffff, 0xffffffff, HISTORY)
 HAN = re.compile(r'[\u3400-\u9fff]+')
 
 
-def lexicon(resources):
-    lex = defaultdict(dict)
-    for name in ('phrase_map', 'common_map'):
-        with (resources / f'{name}.tsv').open(encoding='utf-8') as table:
-            for line in table:
-                parts = line.rstrip('\n').split('\t')
-                if len(parts) < 2 or not HAN.fullmatch(parts[1]):
-                    continue
-                lex[parts[0]].setdefault(parts[1], float(parts[2]) if len(parts) >= 3 else 0.)
-    return lex
+class Lexicon:
+    """以雜湊索引找到原始詞列，仍逐一比對注音以處理碰撞及維持候選順序。"""
+
+    def __init__(self, resources):
+        self.data = b''.join((resources / f'{name}.tsv').read_bytes().rstrip(b'\n') + b'\n'
+                             for name in ('phrase_map', 'common_map'))
+        self.singles = {}
+        entries = np.fromiter(self._offsets(), dtype=[('hash', np.int64), ('offset', np.uint32)])
+        order = np.argsort(entries['hash'], kind='stable')
+        self.hashes = memoryview(entries['hash'][order])
+        self.offsets = memoryview(entries['offset'][order])
+
+    def _offsets(self):
+        start = 0
+        while start < len(self.data):
+            end = self.data.index(b'\n', start)
+            parts = self.data[start:end].split(b'\t')
+            if len(parts) >= 2:
+                if len(parts[1]) == 3:
+                    word = parts[1].decode()
+                    if HAN.fullmatch(word):
+                        self.singles.setdefault(parts[0].decode(), set()).add(word)
+                yield hash(parts[0]), start
+            start = end + 1
+
+    @lru_cache(maxsize=4096)
+    def _lookup(self, reading):
+        encoded = reading.encode()
+        key = hash(encoded)
+        start = bisect_left(self.hashes, key)
+        found = {}
+        for i in range(start, bisect_right(self.hashes, key, start)):
+            offset = self.offsets[i]
+            parts = self.data[offset:self.data.index(b'\n', offset)].split(b'\t')
+            if parts[0] == encoded:
+                word = parts[1].decode()
+                if HAN.fullmatch(word):
+                    found.setdefault(word, float(parts[2]) if len(parts) >= 3 else 0.)
+        return found
+
+    def get(self, reading, default=None):
+        return self._lookup(reading) or default
+
+
+lexicon = Lexicon
 
 
 class CharacterContext:
@@ -34,7 +69,9 @@ class CharacterContext:
             if len(header) != 16 or header[:8] != b'UCHGRAM1':
                 raise ValueError('字元計數表格式無效')
             self.total, = struct.unpack('<Q', header[8:])
-            pairs = np.fromfile(source, dtype='<u8').reshape(-1, 2)
+            if path.stat().st_size <= 16:
+                raise ValueError('字元計數表為空')
+            pairs = np.memmap(source, mode='r', dtype='<u8', offset=16).reshape(-1, 2)
         if not self.total or not len(pairs):
             raise ValueError('字元計數表為空')
 
@@ -44,26 +81,51 @@ class CharacterContext:
         order = np.argsort(digits[:, 0], kind='stable')
         for i in range(1, 4):
             order = order[np.argsort(digits[order, i], kind='stable')]
-        self.keys = memoryview(pairs[order, 0])
-        self.counts = memoryview(pairs[order, 1])
-        stop = bisect_left(self.keys, 1 << 16)
+        # 四字鍵的前兩字大量重複。以高 32 位元分組保存一次，組內只留低 32 位元。
+        halves = pairs.view('<u4')
+        high = halves[order, 1]
+        starts = np.concatenate(([0], np.flatnonzero(high[1:] != high[:-1]) + 1))
+        self.groups = memoryview(high[starts])
+        self.offsets = memoryview(np.append(starts, len(order)).astype(np.uint32))
+        self.keys = memoryview(halves[order, 0])
+        # 99% 以上的觀測次數小於 255。以 255 標記另存的完整計數，不截斷高頻字。
+        counts = pairs[order, 1]
+        self.large_counts = {int(i): int(counts[i]) for i in np.flatnonzero(counts >= 255)}
+        self.counts = memoryview(np.minimum(counts, 255).astype(np.uint8))
+        start, stop = self.group_range(0)
+        stop = bisect_left(self.keys, 1 << 16, start, stop)
         self.unigrams = [0.1 / self.total] * (1 << 16)
-        for key, count in zip(self.keys[:stop], self.counts[:stop]):
-            self.unigrams[key] = (count + 0.1) / self.total
+        for i in range(start, stop):
+            self.unigrams[self.keys[i]] = (self.count_at(i) + 0.1) / self.total
+
+    def count_at(self, index):
+        value = self.counts[index]
+        return self.large_counts[index] if value == 255 else value
+
+    def group_range(self, high):
+        if high == 0 and self.groups[0] == 0:
+            return 0, self.offsets[1]
+        group = bisect_left(self.groups, high)
+        if group == len(self.groups) or self.groups[group] != high:
+            return 0, 0
+        return self.offsets[group], self.offsets[group + 1]
 
     def count(self, key):
-        i = bisect_right(self.keys, key) - 1
-        return self.counts[i] if i >= 0 and self.keys[i] == key else 0
+        start, stop = self.group_range(key >> 32)
+        low = key & 0xffffffff
+        i = bisect_right(self.keys, low, start, stop) - 1
+        return self.count_at(i) if i >= start and self.keys[i] == low else 0
 
-    @lru_cache(maxsize=16_384)
+    @lru_cache(maxsize=8192)
     def followers(self, prefix):
         count = self.count(prefix)
         if not count:
             return None
         prior = 8 + 1.8 * math.sqrt(count)
-        base = prefix << 16
-        start = bisect_left(self.keys, base)
-        stop = bisect_right(self.keys, base | 0xffff, start)
+        start, stop = self.group_range(prefix >> 16)
+        base = (prefix & 0xffff) << 16
+        start = bisect_left(self.keys, base, start, stop)
+        stop = bisect_right(self.keys, base | 0xffff, start, stop)
         return base, start, stop, prior, count + prior
 
     @lru_cache(maxsize=8192)
@@ -79,16 +141,37 @@ class CharacterContext:
                 result.append(entry)
         return result
 
-    @lru_cache(maxsize=131_072)
+    @lru_cache(maxsize=32_768)
     def log_probability(self, gram):
         unigram = gram & 0xffff
         value = self.unigrams[unigram]
         for base, start, stop, prior, denominator in self.transitions(gram >> 16):
             key = base | unigram
             i = bisect_right(self.keys, key, start, stop) - 1
-            count = self.counts[i] if i >= start and self.keys[i] == key else 0
+            count = self.count_at(i) if i >= start and self.keys[i] == key else 0
             value = (count + prior * value) / denominator
         return math.log(value)
+
+
+def compatible(word, phones, singles):
+    """排除只有另一種音節切分才合法的新詞，保留缺少逐字讀音的詞典異讀。"""
+    if len(word) != len(phones):
+        return False
+    if len(phones) <= 1 or all(c in singles.get(p, ()) for c, p in zip(word, phones)):
+        return True
+    # 合併鍵仍可能是詞典中的專屬詞音。只在另一個完整切法逐字命中時拒絕。
+    # 注音每個音節至多聲母、介音、韻母與聲調各一符號。
+    key = ''.join(phones)
+    positions = {0}
+    for i, char in enumerate(word):
+        remaining = len(word) - i - 1
+        positions = {j for start in positions
+                     for j in range(max(start + 1, len(key) - 4 * remaining),
+                                    min(start + 4, len(key) - remaining) + 1)
+                     if char in singles.get(key[start:j], ())}
+        if not positions:
+            return True
+    return len(key) not in positions
 
 
 class LatticePaths:
@@ -98,7 +181,7 @@ class LatticePaths:
         self.weight = weight
         self.width = width
 
-    def ranked(self, readings, posterior, limit):
+    def ranked(self, readings, posterior, limit, native=''):
         # 文字相同時只保留分數最高的分詞，避免同一候選佔滿前幾名。
         paths = [dict() for _ in range(len(readings) + 1)]
         paths[0][''] = (0.0, BOUNDARY)
@@ -111,7 +194,9 @@ class LatticePaths:
                 combined += readings[end - 1]
                 length = end - start
                 lex = self.lex.get(combined, {})
-                words = {word: weight for word, weight in lex.items() if len(word) == length}
+                words = {word: weight for word, weight in lex.items()
+                         if len(word) == length and (length == 1 or word == native[start:end]
+                         or compatible(word, readings[start:end], self.lex.singles))}
                 if length == 1:
                     for char in posterior[start]:
                         words.setdefault(char, 0)
@@ -181,6 +266,100 @@ class ExistingSpelling:
                 if a != b and self.variants.get(a, a) == self.variants.get(b, b):
                     reachable[end] = True
         return reachable[-1]
+
+
+class WordContext:
+    """只有一種同讀音改法獲得跨詞統計支持時才調整。"""
+
+    def __init__(self, dictionary, context, naer, variants):
+        self.lexicon = dictionary
+        self.context = context
+        self.aliases = naer['unambiguous_variants']
+        self.variants = variants
+        self.common = array('Q', sorted(self.pack(w) for w in naer['frequencies']
+                                        if 2 <= len(w) <= 3 and max(map(ord, w)) < 65536))
+
+    @staticmethod
+    def pack(text):
+        return int.from_bytes(text.encode('utf-16-be'), 'big')
+
+    @lru_cache(maxsize=4096)
+    def count(self, text):
+        return self.context.count(self.pack(text))
+
+    @staticmethod
+    def stronger(old, new):
+        return new >= 4 and new + 1 >= 4 * (old + 1)
+
+    def supported(self, text, start, end, word, known):
+        original = text[start:end]
+        if self.aliases.get(original, original) == self.aliases.get(word, word):
+            return False
+        key = self.pack(word)
+        idx = bisect_left(self.common, key)
+        if idx == len(self.common) or self.common[idx] != key or self.count(word) < 4:
+            return False
+        # 保護異體與高頻單字，避免句內常見的搭配推翻原有語意。
+        for x, y in zip(original, word):
+            if x == y:
+                continue
+            if y in self.variants.get(x, ()) or x in self.variants.get(y, ()):
+                return False
+            if 1000 * max(self.count(x), self.count(y)) >= self.context.total:
+                return False
+        candidate = text[:start] + word + text[end:]
+        # 已成詞時要求涵蓋完整候選的四字搭配。任一視窗支持原文就放棄。
+        short = long = False
+        for width in (3, 4):
+            for i in range(max(0, start - width + 1), min(end, len(text) - width + 1)):
+                j = i + width
+                if start <= i and j <= end:
+                    continue
+                a, b = text[i:j], candidate[i:j]
+                if a == b:
+                    continue
+                old, new = self.count(a), self.count(b)
+                if old and old >= new:
+                    return False
+                if self.stronger(old, new):
+                    short = True
+                    if i <= start and end <= j and width == 4:
+                        long = True
+        return long or (short and not known and self.stronger(self.count(original), self.count(word)))
+
+    def select(self, text, phones, protected=()):
+        n = len(text)
+        if n < 3 or n != len(phones) or not HAN.fullmatch(text):
+            return text
+        # 先記下現有完整詞的內部位置，避免切開既有詞。
+        boundaries = set()
+        spans = []
+        for start in range(n):
+            for end in range(start + 2, min(n, start + 8) + 1):
+                options = self.lexicon.get(''.join(phones[start:end]))
+                if not options:
+                    continue
+                known = text[start:end] in options
+                if known:
+                    boundaries.update(range(start + 1, end))
+                if end - start <= 3 and len(options) > int(known):
+                    spans.append((start, end, known, options))
+        choice = None
+        for start, end, known, options in spans:
+            if start in boundaries or end in boundaries:
+                continue
+            for word in options:
+                if len(word) != end - start or word == text[start:end]:
+                    continue
+                if any(i in protected or text[i] not in self.lexicon.singles.get(phones[i], ())
+                       for i in range(start, end) if text[i] != word[i - start]):
+                    continue
+                if (self.supported(text, start, end, word, known)
+                        and compatible(word, phones[start:end], self.lexicon.singles)):
+                    if choice is not None:
+                        return text
+                    choice = text[:start] + word + text[end:]
+        return choice or text
 
 
 class NativeSpellingProtection:

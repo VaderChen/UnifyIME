@@ -108,10 +108,30 @@ extension SessionCtl {
         return resolveWalk(allReadings).map(\.value).joined()
     }
 
+    // 追加、預覽和候選窗常在同一個按鍵事件內查詢相同的音節。
+    // 只快取詞庫解碼，不儲存前文、游標或使用者鎖定狀態。
+    private struct WalkKey: Hashable {
+        let readings: [String]
+        let frequencyRevision: UInt64
+        let vocabularyGeneration: UInt64
+        let mode: CandidateEngineMode
+        let hasCommitModel: Bool
+    }
+    private static let recentWalks = BoundedLRUCache<WalkKey, [ComposedSegment]>(capacity: 64)
+
     static func resolveWalk(_ readings: [String]) -> [ComposedSegment] {
-        traditionalChineseProvider.resolveComposition(
+        guard !readings.isEmpty else { return [] }
+        let key: WalkKey? = !isRuntimeTraceEnabled && readings.count <= 96
+            ? WalkKey(readings: readings, frequencyRevision: UserFrequencyStore.revision(for: traditionalChineseProvider.languageID),
+                      vocabularyGeneration: PersonalVocabularyStore.generation, mode: currentCandidateEngineMode,
+                      hasCommitModel: CommitModel.shared != nil)
+            : nil
+        if let key, let known = recentWalks.value(for: key) { return known }
+        let result = traditionalChineseProvider.resolveComposition(
             tokens: readings.map { InputToken(languageID: traditionalChineseProvider.languageID, rawValue: $0) }
         )
+        if let key { recentWalks.store(result, for: key) }
+        return result
     }
 
     var hasIncompleteCurrentReading: Bool {

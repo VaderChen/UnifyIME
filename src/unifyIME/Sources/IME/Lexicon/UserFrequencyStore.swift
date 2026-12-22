@@ -15,14 +15,24 @@ enum UserFrequencyStore {
 
     // MARK: - Public API
 
+    static func revision(for languageID: String) -> UInt64 {
+        lock.withLock { revisions[languageID] ?? 0 }
+    }
+
+    static func hasSelections(languageID: String, reading: String) -> Bool {
+        shouldTrack(languageID) && !entries(languageID: languageID, reading: reading).isEmpty
+    }
+
     /// Record a user selection. Call after the user confirms a candidate.
     static func record(languageID: String, reading: String, surface: String) {
         guard shouldTrack(languageID) else { return }
         let key = reading.lowercased()
         lock.lock()
+        defer { lock.unlock() }
         if cache[languageID] == nil { cache[languageID] = loadFromDisk(languageID: languageID) }
         // 經由字典的可變存取器更新，避免每次選字複製整個語言的詞頻表。
         if let idx = cache[languageID]?[key]?.firstIndex(where: { $0.surface == surface }) {
+            guard cache[languageID]?[key]?[idx].count != Int.max else { return }
             cache[languageID, default: [:]][key, default: []][idx].count += 1
         } else {
             cache[languageID, default: [:]][key, default: []].append((surface: surface, count: 1))
@@ -30,7 +40,6 @@ enum UserFrequencyStore {
         dirty.insert(languageID)
         revisions[languageID, default: 0] &+= 1
         scheduleFlushLocked()
-        lock.unlock()
     }
 
     /// Return user frequency score for a candidate. Higher = user picks this more often.
@@ -51,10 +60,11 @@ enum UserFrequencyStore {
     }
 
     private static func entries(languageID: String, reading: String) -> [(surface: String, count: Int)] {
-        let key = reading.lowercased()
         lock.lock()
         defer { lock.unlock() }
         if cache[languageID] == nil { cache[languageID] = loadFromDisk(languageID: languageID) }
+        guard cache[languageID]?.isEmpty == false else { return [] }
+        let key = reading.lowercased()
         // 鎖外只保留該讀音的資料，避免讓其他讀音的更新觸發整張表的 COW。
         return cache[languageID]?[key] ?? []
     }

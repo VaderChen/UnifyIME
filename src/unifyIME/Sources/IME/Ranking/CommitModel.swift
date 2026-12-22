@@ -42,6 +42,34 @@ struct CommitModelRequest: Encodable, Equatable {
             return clauses.contains(where: { $0.contains(index) }) && pair.0.unicodeScalars.allSatisfy(HanCharacter.contains)
         }
     }
+
+    /// 在模型工作佇列核對實際改字處，只保留原組字已命中的個人詞或選字紀錄。
+    static func preservingPreferences(_ output: String, baseline: String, readings: [String]) -> String {
+        guard output != baseline else { return output }
+        let original = Array(baseline)
+        var result = Array(output)
+        guard original.count == readings.count, result.count == readings.count else { return baseline }
+        let changed = original.indices.filter { original[$0] != result[$0] }
+        positions: for position in changed {
+            for start in max(0, position - 7)...position {
+                var key = readings[start..<position].joined()
+                for end in (position + 1)...min(start + 8, readings.count) {
+                    key += readings[end - 1]
+                    let entries = PersonalVocabularyStore.entries(reading: key)
+                    guard !entries.isEmpty || UserFrequencyStore.hasSelections(languageID: "zh-Hant", reading: key)
+                        else { continue }
+                    let surface = String(original[start..<end])
+                    if entries.contains(where: { $0.priority >= 0 && $0.surface == surface &&
+                        $0.syllables.elementsEqual(readings[start..<end]) }) ||
+                        UserFrequencyStore.frequency(languageID: "zh-Hant", reading: key, surface: surface) > 0 {
+                        result[position] = original[position]
+                        continue positions
+                    }
+                }
+            }
+        }
+        return String(result)
+    }
 }
 
 /// 同一程序只保留一個模型工作程序。IPC、模型啟動和推論一律離開 IMK 事件執行緒。
@@ -338,7 +366,10 @@ final class CommitModel {
             process.environment = [
                 "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "HF_HUB_OFFLINE": "1",
                 "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
-                "TOKENIZERS_PARALLELISM": "false"
+                "TOKENIZERS_PARALLELISM": "false",
+                // 詞表排序與讀音模型載入會短暫配置大型區塊。僅在獨立模型程序
+                // 停用這些區塊的延遲回收，避免它們與後續語言模型同時佔用記憶體。
+                "MallocLargeCache": "0"
             ]
             process.standardInput = input
             process.standardOutput = output
@@ -366,7 +397,7 @@ final class CommitModel {
             guard let line = readLine(milliseconds: 2200) else { throw CocoaError(.fileReadUnknown) }
             let output = try JSONDecoder().decode(Reply.self, from: line).text
             guard let output, query.accepts(output) else { return nil }
-            return output
+            return CommitModelRequest.preservingPreferences(output, baseline: query.baseline, readings: query.readings)
         }
 
         private func readLine(milliseconds: Int) -> Data? {

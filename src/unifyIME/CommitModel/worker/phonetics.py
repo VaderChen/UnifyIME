@@ -2,10 +2,12 @@
 import json
 import math
 from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
+from compact_bpe import CompactBPE
 
 TONES = {'ˊ': 2, 'ˇ': 3, 'ˋ': 4, '˙': 5}
 TONE_STRIP = str.maketrans('', '', ''.join(TONES))
@@ -15,8 +17,9 @@ class Pumpkin:
     def __init__(self, assets, vocabulary, candidates):
         directory = assets / 'pumpkin/onnx/slim'
         vocab = json.loads((directory/'unified_vocab.json').read_text())
-        self.tokens = Tokenizer.from_file(str(directory/'tokenizer.json'))
+        self.tokens = CompactBPE(directory/'tokenizer.json')
         options = ort.SessionOptions()
+        options.enable_cpu_mem_arena = False
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
         self.graph = ort.InferenceSession(str(directory/'laya.one.next.slim.onnx'), options,
@@ -44,7 +47,7 @@ class Pumpkin:
             self.spell[reading] = np.array([self.chars[c] for c in sorted(allowed) if c in self.chars], dtype=np.int64)
 
     def encode(self, value):
-        return self.tokens.encode(value, add_special_tokens=False).ids
+        return self.tokens.encode(value)[0]
 
     def units(self, readings):
         result = []
@@ -71,9 +74,14 @@ class Pumpkin:
         previous = dict(zip(('past_enc_k','past_enc_v','past_choice_k','past_choice_v'), cache))
         return {'past_mask': np.ones((1, len(block)), bool), 'ctx_tail': tail, **previous}
 
-    def score(self, prefix, readings):
+    def score(self, prefix, readings, fixed=None):
         units = self.units(readings)
         allowed = [self.spell.get(reading, ()) for reading in readings]
+        if fixed:
+            for index, char in fixed.items():
+                if char not in self.chars:
+                    return None
+                allowed[index] = np.array([self.chars[char]], dtype=np.int64)
         if not units or any(not len(a) for a in allowed):
             return None
         feed = {'input_ids':np.array([[4]*len(units)+[1]],np.int64),
@@ -106,6 +114,7 @@ class Sloth:
         self.allowed = self.project_candidates(candidates)
         path = onnx / 'onnx/model_quantized.onnx'
         options = ort.SessionOptions()
+        options.enable_cpu_mem_arena = False
         options.intra_op_num_threads = 4
         options.inter_op_num_threads = 1
         self.model = ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider'])
@@ -173,6 +182,30 @@ def combine_posteriors(left, right):
     return combined
 
 
+def fixed_phrases(readings, native, spelling, dictionary):
+    """僅在原組字與完整詞條的字形及聲調一致時，保留缺少單字候選的整詞。"""
+    if len(native) != len(readings):
+        return None
+    fixed = {}
+    for i, reading in enumerate(readings):
+        if i in fixed or len(spelling.get(reading, ())):
+            continue
+        # 只採用唯一最短詞，拒絕不明確的切分或與其他固定詞重疊。
+        for length in range(2, min(8, len(readings)) + 1):
+            starts = [j for j in range(max(0, i - length + 1), min(i, len(readings) - length) + 1)
+                      if native[j:j+length] in dictionary.get(''.join(readings[j:j+length]), {})]
+            if not starts:
+                continue
+            if len(starts) != 1 or any(j in fixed for j in range(starts[0], starts[0] + length)):
+                return None
+            start, = starts
+            fixed.update(enumerate(native[start:start+length], start))
+            break
+        else:
+            return None
+    return fixed or None
+
+
 class ConsensusPronunciation:
     def __init__(self, assets, dictionary):
         vocabulary = json.loads((assets / 'phonetic-training.json').read_text())
@@ -180,18 +213,30 @@ class ConsensusPronunciation:
         chars = vocabulary['characters']
         readings = vocabulary['readings']
         candidates = {reading: {chars[i] for i in indices if i} for reading, indices in zip(readings, project)}
-        for reading, words in dictionary.items():
-            for word in words:
-                if len(word) == 1:
-                    candidates.setdefault(reading, set()).add(word)
+        for reading, words in dictionary.singles.items():
+            candidates.setdefault(reading, set()).update(words)
         self.sloth = Sloth(assets, candidates)
         self.pumpkin = Pumpkin(assets, readings, candidates)
+        self.dictionary = dictionary
+        self.fixed = None
         self.max_slots = self.pumpkin.max_slots
+        self.executor = ThreadPoolExecutor(max_workers=1)
         self.consensus = None
 
-    def score(self, left, readings):
-        sloth, = self.sloth.score_many([(readings, left)], 1)
+    def permits(self, text):
+        return not self.fixed or (bool(text) and all(text[i:i+1] == c for i, c in self.fixed.items()))
+
+    def score(self, left, readings, native=''):
+        # 兩個 ONNX 工作階段互不相依，等待較長的模型時可同時完成另一組分數。
+        future = self.executor.submit(self.sloth.score_many, [(readings, left)], 1)
         pumpkin = self.pumpkin.score(left, readings)
+        sloth, = future.result()
+        self.fixed = None
+        if sloth is None and pumpkin is None and native:
+            self.fixed = fixed_phrases(readings, native, self.pumpkin.spell, self.dictionary)
+            if self.fixed:
+                # 仍以原始音節與左右文計算整句，固定槽位只接受原組字。
+                pumpkin = self.pumpkin.score(left, readings, self.fixed)
         self.sources = sloth, pumpkin
         self.consensus = None
         if sloth and pumpkin:

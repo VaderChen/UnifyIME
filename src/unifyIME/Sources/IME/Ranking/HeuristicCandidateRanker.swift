@@ -2,32 +2,55 @@ import Foundation
 
 struct HeuristicCandidateRanker: UnifiedCandidateRanker {
     private static let phraseStats = LexiconStore.loadPhraseContextStats()
-    // 絕大部分讀音只有一種跨度，共用索引以免為每一筆詞另外配置字典。
+    // 以詞庫讀音列號和跨度索引校正值，無需複製整份讀音字串。
     private struct Span: Hashable {
-        let reading: String
+        let id: Int
         let length: Int
     }
 
-    private static let spanCalibration: [Span: Double] = {
-        // 每個詞形只計一次，異讀不能重複增加字的背景頻率。
-        let words = phraseStats.surfaceWeights.filter {
-            $0.value > 0 && (2...8).contains($0.key.count) && LexiconStore.isDisplayableCandidate($0.key)
+    private struct SpanCalibration {
+        var lengths = [UInt8](repeating: 0, count: phraseStats.readingSurfaceWeights.indices.count)
+        var scores = [Double](repeating: 0, count: phraseStats.readingSurfaceWeights.indices.count)
+        var additional: [Span: Double] = [:]
+
+        subscript(id: Int, length: Int) -> Double {
+            get {
+                if lengths[id] == length { return scores[id] }
+                return additional[Span(id: id, length: length)] ?? 0
+            }
+            set {
+                // 同讀音通常只有一種詞長，其餘跨度才需要額外索引。
+                if lengths[id] == 0 || lengths[id] == length {
+                    lengths[id] = UInt8(length)
+                    scores[id] = newValue
+                } else {
+                    additional[Span(id: id, length: length)] = newValue
+                }
+            }
+        }
+    }
+
+    private static let spanCalibration: SpanCalibration = {
+        func isWord(_ word: String) -> Bool {
+            (2...8).contains(word.count) && LexiconStore.isDisplayableCandidate(word)
         }
         var characters: [Character: Double] = [:]
         var wordMass = 0.0
         var characterMass = 0.0
-        for (word, weight) in words {
+        phraseStats.surfaceWeights.forEach { word, weight in
+            guard weight > 0 && isWord(word) else { return }
             wordMass += weight
             for character in word {
                 characters[character, default: 0] += weight
                 characterMass += weight
             }
         }
-        guard wordMass > 0, characterMass > 0 else { return [:] }
-        var result = [Span: Double](minimumCapacity: words.count)
-        for (reading, candidates) in phraseStats.readingSurfaceWeights {
+        var result = SpanCalibration()
+        guard wordMass > 0, characterMass > 0 else { return result }
+        for id in phraseStats.readingSurfaceWeights.indices {
+            let candidates = LexiconStore.ReadingWeights(id: id)
             var references: [Int: (String, Double)] = [:]
-            for (word, weight) in candidates where weight > 0 && words[word] != nil {
+            for (word, weight) in candidates where weight > 0 && isWord(word) {
                 let length = word.count
                 if let current = references[length],
                    current.1 > weight || (current.1 == weight && current.0 < word) { continue }
@@ -48,7 +71,7 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
                 }
                 let referenceCorpus = min(log10(weight + 1) * 120, 500) * Double(length)
                 // 相同讀音與跨度扣除同一基準，同音候選分差不變。
-                result[Span(reading: reading, length: length)] = evidence - referenceCorpus
+                result[id, length] = evidence - referenceCorpus
             }
         }
         return result
@@ -92,8 +115,9 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         // 同音排序只在此計分，呼叫端不得再加使用紀錄或個人偏好。
         let lexiconReading = unit.lexiconReading ?? unit.readingOrToken
         // 單音節不套用整詞權重，略過重複的整詞表查詢。
-        let phraseWeight = unit.spanLength > 1
-            ? Self.phraseStats.readingSurfaceWeights[lexiconReading]?[unit.surface] : nil
+        let readingWeights = unit.spanLength > 1
+            ? Self.phraseStats.readingSurfaceWeights[lexiconReading] : nil
+        let phraseWeight = readingWeights?[unit.surface]
         let weight = phraseWeight ?? 0
         let matchesSpan = unit.languageID == "zh-Hant" && unit.surface.count == unit.spanLength
         // 只有擴充詞庫收錄、沒有詞頻的詞，順位先驗退一席。保留候選及選取學習。
@@ -104,8 +128,9 @@ struct HeuristicCandidateRanker: UnifiedCandidateRanker {
         let corpusBonus = matchesSpan
             && unit.spanLength > 1 && weight.isFinite && weight > 0
             ? min(log10(weight + 1.0) * 120.0, 500.0) * Double(unit.spanLength) : 0.0
-        let calibration = matchesSpan && unit.spanLength > 1
-            ? Self.spanCalibration[Span(reading: lexiconReading, length: unit.spanLength)] ?? 0 : 0
+        let calibration = matchesSpan ? readingWeights.map {
+            Self.spanCalibration[$0.id, unit.spanLength]
+        } ?? 0 : 0
         // 每補出一個聲調均有成本，不能把近似整詞當成精確讀音命中。
         let toneCost = Double(unit.inferredToneCount) * 120.0
         // 補調另承擔低頻語料的不確定性；上界與分詞結合度相同，

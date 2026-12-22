@@ -11,6 +11,8 @@ import mlx.core as mx
 from mlx_lm.models.cache import ArraysCache, KVCache, make_prompt_cache
 import numpy as np
 
+from lattice import compatible
+
 PROMPT = '以下是一段台灣繁體中文的文字：\n'
 
 
@@ -129,11 +131,32 @@ class CachedCausal:
         return results.tolist()
 
 
+def projection_rows(tokens, positions):
+    # 因果注意力中，前綴完全相同的位置共用詞表投影。避免複製投影後的大型矩陣。
+    positions = list(positions)
+    unique = {}
+    rows, offsets, projection = [], [], []
+    for row, offset in positions:
+        prefix = tuple(tokens[row][:offset + 1])
+        index = unique.get(prefix)
+        if index is None:
+            index = len(rows)
+            unique[prefix] = index
+            rows.append(row)
+            offsets.append(offset)
+        projection.append(index)
+    if len(rows) < 32:
+        # 小批次保留原投影尺寸，避免切換量化核心造成分數偏差。
+        rows, offsets = zip(*positions)
+        projection = list(range(len(rows)))
+    return mx.array(rows), mx.array(offsets), projection
+
+
 class BoundaryCausal(CachedCausal):
     def __init__(self, model, tokenizer, prompt):
         super().__init__(model, tokenizer, prompt)
         ids = {values[0] for mark in '。！？、，；：…\n'
-               if len(values := self.encode(mark)) == 1 and tokenizer.decode(values) == mark}
+               if len(values := self.encode(mark)) == 1 and tokenizer.roundtrip(mark) == mark}
         if not ids:
             raise ValueError('分詞器沒有可辨識的單 token 邊界')
         self.end_ids = mx.array(sorted(ids))
@@ -150,26 +173,31 @@ class BoundaryCausal(CachedCausal):
         eos = self.tokenizer.eos_token_id
         hidden = self.core(mx.array([row + [eos] * (width - len(row)) for row in encoded]), cache=cache)
         positions = [(i, j) for i, row in enumerate(encoded) for j in range(len(row))]
-        rows, offsets = map(mx.array, zip(*positions))
+        rows, offsets, projected = projection_rows(encoded, positions)
         logits = self.next_logits(hidden[rows, offsets])
         total = mx.logsumexp(logits, axis=-1)
         endings, subsequent, shift = [], [], 0
         for row in encoded:
-            subsequent.extend((shift+j, token) for j, token in enumerate(row[1:]))
+            subsequent.extend((projected[shift+j], token) for j, token in enumerate(row[1:]))
             shift += len(row)
-            endings.append(shift - 1)
+            endings.append(projected[shift - 1])
         endings = mx.array(endings)
         # 一次取出句尾標點的分數，避免複製每個句尾的整張詞表。
         boundary = mx.logsumexp(logits[endings[:, None], self.end_ids], axis=-1) - total[endings]
         if subsequent:
             source, target = map(mx.array, zip(*subsequent))
-            more = (logits[source, target] - total[source]).tolist()
+            # 兩種分數共用同一批投影，取回續字時一併完成句尾分數。
+            more = logits[source, target] - total[source]
+            mx.eval(more, boundary)
+            more = more.tolist()
             additions, start = [], 0
             for row in encoded:
                 end = start + len(row) - 1
                 additions.append(sum(more[start:end]))
                 start = end
             scores += mx.array(additions, dtype=mx.float32)
+        else:
+            mx.eval(scores, boundary)
         return np.array(scores), np.array(boundary)
 
 
@@ -213,7 +241,9 @@ def mlx_conditional_scores(model, tokenizer, jobs, batch_size, select_positions=
                 for j in range(first, length)]
         if not task:
             continue
-        locations, positions, targets = map(mx.array, zip(*task))
+        locations, positions, projected = projection_rows([row[2] for row in batch],
+                                                         ((i, j) for i, j, _ in task))
+        targets = mx.array([token for _, _, token in task])
         if select_positions and projection_is_local:
             # 詞表投影逐位置獨立，只對實際需計分的候選位置做完整投影。
             hidden = text_model.model(ids)[locations, positions]
@@ -222,8 +252,8 @@ def mlx_conditional_scores(model, tokenizer, jobs, batch_size, select_positions=
             logits = project(hidden).astype(mx.float32)
         else:
             logits = model(ids)[locations, positions].astype(mx.float32)
-        wins = mx.take_along_axis(logits, targets[:,None], axis=-1).squeeze(-1)
-        values = np.array(wins - mx.logsumexp(logits, axis=-1))
+        projected = mx.array(projected)
+        values = np.array(logits[projected, targets] - mx.logsumexp(logits, axis=-1)[projected])
         cursor = 0
         for length, index, _, first in batch:
             consumed = length-first
@@ -251,7 +281,7 @@ class PathStep:
     word: str
     score: float
     tokens: int
-    parent_cache: list
+    parent_cache: list | None
     parent_row: int
     token: int
 
@@ -323,7 +353,8 @@ class PhraseBeam:
         for end in range(start, fork):
             combined += readings[end]
             for word in self.dictionary.get(combined, {}):
-                if len(word) == end-start+1 and word in self.tokens.get(word[0], {}):
+                if (len(word) == end-start+1 and word in self.tokens.get(word[0], {})
+                        and compatible(word, readings[start:end+1], self.dictionary.singles)):
                     recognized[word] = self.tokens[word[0]][word]
         first = posterior[start]
         for start_char in first:
@@ -399,7 +430,9 @@ class PhraseBeam:
                         value = float(scores[i, j])
                         previous = dest.get(phrase)
                         if previous is None or value > previous.score:
-                            dest[phrase] = PathStep(phrase, value, source.tokens+1, cache, i, ids[j])
+                            # 已完成的詞只需比較分數，不再以此路徑延伸下一步。
+                            parent = None if dest is by_position[-1] else cache
+                            dest[phrase] = PathStep(phrase, value, source.tokens+1, parent, i, ids[j])
             # 只保留可能參與後續前幾名的路徑狀態。
             for end in range(position+1, min(position+5, len(by_position))):
                 bucket = by_position[end]

@@ -106,8 +106,13 @@ enum PersonalVocabularyStore {
         if let document = try? read() {
             byReading = Dictionary(grouping: document.entries, by: \.reading)
             loadedRevision = document.revision
+            snapshotGeneration &+= 1
         }
     }
+    // 即使使用者還原相同版號的詞庫，先前的組字快取也不能沿用。
+    private static var snapshotGeneration: UInt64 = 0
+    static var generation: UInt64 { lock.withLock { snapshotGeneration } }
+
     static func entries(reading: String) -> [Entry] {
         lock.lock(); defer { lock.unlock() }
         return byReading[reading] ?? []

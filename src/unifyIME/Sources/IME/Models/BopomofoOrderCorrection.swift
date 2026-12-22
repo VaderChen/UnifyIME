@@ -9,14 +9,10 @@ enum BopomofoOrderCorrection {
     private static let knownBases: Set<String> = {
         let lexicon = SessionCtl.traditionalChineseProvider.lexicon
         var result = Set<String>()
-        for map in [lexicon.commonCharacterMap, lexicon.overrideCharacterMap] {
-            // 原注音候選也在詞庫內，不能拿它證明這是可轉成中文字的音節。
-            for (reading, values) in map where values.contains(where: {
-                $0.count == 1 && LexiconStore.isDisplayableCandidate($0)
-            }) {
-                if let ordered = orderedSymbols(reading), ordered == reading {
-                    result.insert(base(reading))
-                }
+        // 原注音候選不能證明這是可轉成中文字的音節。
+        lexicon.forEachSingleCharacter { reading, _ in
+            if let ordered = orderedSymbols(reading), ordered == reading {
+                result.insert(base(reading))
             }
         }
         return result

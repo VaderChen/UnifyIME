@@ -191,7 +191,7 @@ enum PhoneticIMECore {
             return entries
         } previewOverrideProvider: { focus, chosen in
             guard chosen.text.count == 1, focus.length > 1, focus.value.count > 1 else { return nil }
-            let syllables = UnifiedCompositionEngine.splitReadingIntoSyllables(focus.reading)
+            let syllables = focus.syllables(in: state.allReadings)
             guard syllables.count == focus.length else { return nil }
             let originalChars = Array(focus.value)
             guard originalChars.count >= focus.length else { return nil }
@@ -252,7 +252,7 @@ enum PhoneticIMECore {
         let range = focus.start..<(focus.start + focus.length)
         let selectedSegments = PredictionSnapshot.materializeSelection(
             entry: candidateEntries[index], focus: focus,
-            baseSegments: prediction.presentation.baseSegments
+            baseSegments: prediction.presentation.baseSegments, readings: state.allReadings
         ).filter { $0.start < range.upperBound && range.lowerBound < $0.start + $0.length }
         guard !selectedSegments.isEmpty else { return false }
         state.confirmSegments(selectedSegments, replacing: range)
@@ -382,6 +382,7 @@ enum PhoneticIMECore {
         state.compositionCursorIndex = insertionIndex + 1
         state.rawReadingSymbols = state.readings.joined().map { String($0) }
         state.selectedCandidateIndex = 0
+        ReadingBoundary.refineSuffix(&state)
     }
 
     private static func lockSegment(containingReadingIndex readingIndex: Int, state: inout UnifiedCompositionState) {
@@ -511,94 +512,6 @@ enum PhoneticIMECore {
         }
     }
 
-    private static func applyExplicitLocks(
-        to segments: [ComposedSegment],
-        state: UnifiedCompositionState
-    ) -> [ComposedSegment] {
-        let explicitLocks = state.protectedKeys.compactMap { key -> (CompositionSegmentKey, String)? in
-            guard let value = state.segmentOverrides[key] else { return nil }
-            return (key, value)
-        }
-        guard !explicitLocks.isEmpty else { return segments }
-
-        return segments.flatMap { segment -> [ComposedSegment] in
-            let segmentStart = segment.start
-            let segmentEnd = segment.start + segment.length
-            let locks = explicitLocks
-                .filter { key, _ in
-                    key.start >= segmentStart && key.start + key.length <= segmentEnd
-                }
-                .sorted { lhs, rhs in
-                    if lhs.0.start != rhs.0.start { return lhs.0.start < rhs.0.start }
-                    return lhs.0.length < rhs.0.length
-                }
-            guard !locks.isEmpty else { return [segment] }
-
-            let syllables = UnifiedCompositionEngine.splitReadingIntoSyllables(segment.reading)
-            let chars = Array(segment.value)
-            guard syllables.count == segment.length, chars.count >= segment.length else {
-                if let exact = locks.first(where: { $0.0.start == segment.start && $0.0.length == segment.length }) {
-                    return [
-                        ComposedSegment(
-                            languageID: segment.languageID,
-                            reading: exact.0.reading,
-                            value: exact.1,
-                            start: exact.0.start,
-                            length: exact.0.length,
-                            rawLength: rawLength(for: exact.0.reading)
-                        )
-                    ]
-                }
-                return [segment]
-            }
-
-            var pieces: [ComposedSegment] = []
-            var localCursor = 0
-            for (key, value) in locks {
-                let localStart = key.start - segment.start
-                guard localStart >= localCursor else { continue }
-                if localStart > localCursor {
-                    let prefixReading = syllables[localCursor..<localStart].joined()
-                    pieces.append(
-                        ComposedSegment(
-                            languageID: segment.languageID,
-                            reading: prefixReading,
-                            value: String(chars[localCursor..<localStart]),
-                            start: segment.start + localCursor,
-                            length: localStart - localCursor,
-                            rawLength: rawLength(for: prefixReading)
-                        )
-                    )
-                }
-                pieces.append(
-                    ComposedSegment(
-                        languageID: segment.languageID,
-                        reading: key.reading,
-                        value: value,
-                        start: key.start,
-                        length: key.length,
-                        rawLength: rawLength(for: key.reading)
-                    )
-                )
-                localCursor = localStart + key.length
-            }
-            if localCursor < segment.length {
-                let suffixReading = syllables[localCursor..<segment.length].joined()
-                pieces.append(
-                    ComposedSegment(
-                        languageID: segment.languageID,
-                        reading: suffixReading,
-                        value: String(chars[localCursor..<segment.length]),
-                        start: segment.start + localCursor,
-                        length: segment.length - localCursor,
-                        rawLength: rawLength(for: suffixReading)
-                    )
-                )
-            }
-            return pieces
-        }
-    }
-
     static func baseDisplayedSegments(for state: UnifiedCompositionState) -> [ComposedSegment] {
         let lockedBase: [ComposedSegment]
         if let protected = protectedSegments(for: state) {
@@ -612,7 +525,9 @@ enum PhoneticIMECore {
                 }
                 return segment
             }
-            lockedBase = applyExplicitLocks(to: overridden, state: state)
+            lockedBase = UnifiedCompositionEngine.applyExplicitLocks(
+                to: overridden, readings: state.allReadings, segmentOverrides: state.segmentOverrides,
+                explicitLockedKeys: state.protectedKeys)
         }
         guard !state.currentReading.isEmpty else { return lockedBase }
         let insertionIndex = state.currentCompositionCursorIndex()

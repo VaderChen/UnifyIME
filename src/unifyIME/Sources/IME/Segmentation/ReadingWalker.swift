@@ -52,6 +52,17 @@ struct ReadingWalker {
                 }
                 continue
             }
+            // 首輪單音節的右文、詞形結合度及補調成本皆為零。沒有學習紀錄
+            // 或個人詞彙時，第一候選零分，後面只會因順位扣分。
+            if bestPerSpan, length == 1, languageID == "zh-Hant", pathRanker is HeuristicCandidateRanker,
+               let first = matches.first, first.inferredToneCount == 0,
+               !UserFrequencyStore.hasSelections(languageID: languageID, reading: combined),
+               PersonalVocabularyStore.entries(reading: combined).isEmpty {
+                let segment = ComposedSegment(languageID: languageID, reading: combined, value: first.surface,
+                    start: start, length: 1, rawLength: max(1, combined.count))
+                visit(ScoredEdge(segment: segment, score: 0))
+                continue
+            }
             guard let input = CandidateScoringInput.make(matches: matches, tokens: tokens,
                 start: start, length: length, precedingValues: []) else { continue }
             let units = input.units
@@ -79,6 +90,12 @@ struct ReadingWalker {
 
     func resolveWalk(_ tokens: [InputToken]) -> [ComposedSegment] {
         guard !tokens.isEmpty else { return [] }
+        let original = resolveLexicalWalk(tokens)
+        guard let proposal = ChineseCharacterContext.decode(tokens, walker: self) else { return original }
+        return ChineseCharacterContext.preferred(proposal, over: original)
+    }
+
+    private func resolveLexicalWalk(_ tokens: [InputToken]) -> [ComposedSegment] {
         func path(in range: Range<Int>, allowToneCompletion: Bool) -> [ComposedSegment] {
             var bestScores = Array(repeating: -Double.infinity, count: range.count + 1)
             var bestCounts = Array(repeating: Int.max, count: range.count + 1)

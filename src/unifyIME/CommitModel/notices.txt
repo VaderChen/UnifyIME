@@ -39,3 +39,10 @@ https://opendatacommons.org/licenses/by/1-0/
 
 詞表與異體對照改編自國家教育研究院資料，沿用 CC BY。
 來源與摘要位於 naer-frequency/sources.json。
+
+本版另含 Google BERT Base Chinese 的 4 位元量化遮罩模型。
+來源、變更及 Apache License 2.0 資訊見 masked-context/NOTICE.txt。
+中文維基百科標題索引由中文維基百科貢獻者提供的資料改作而成，依 CC BY-SA 4.0 提供。
+來源、處理方式及授權連結見 title-context/NOTICE.txt。
+同音字排序參數 homophone-v1 及讀音統計 reading-v1 使用前述 agentlans/traditional-chinese 資料庫。
+來源與處理紀錄見 homophone-v1/metadata.json 和 reading-v1/metadata.json。

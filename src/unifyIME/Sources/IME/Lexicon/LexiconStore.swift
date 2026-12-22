@@ -1,53 +1,105 @@
 import Foundation
 
 struct LexiconStore {
-    // 約九成的讀音只有一個詞。以連續小陣列保存同音詞，省下每個讀音各一張雜湊表。
+    private static let source = LexiconStorage()
+
     struct ReadingWeights: Sequence {
         typealias Element = (key: String, value: Double)
-        private var entries: [Element] = []
-        private(set) var sourceCount = 0
-        private(set) var bestLength = 0
+        let id: Int
+        var maximumSurfaceLength: Int { Int(source.readings[id].bestLength) }
 
-        mutating func record(_ phrase: String, weight: Double) {
-            // 訓練器按來源列數編碼，同詞異權重也須計入。
-            sourceCount += 1
-            if let index = entries.firstIndex(where: { $0.key == phrase }) {
-                entries[index].value = Swift.max(entries[index].value, weight)
-            } else {
-                entries.append((phrase, weight))
-                bestLength = Swift.max(bestLength, phrase.count)
+        struct Iterator: IteratorProtocol {
+            var index: Int32
+            mutating func next() -> Element? {
+                guard index >= 0 else { return nil }
+                let entry = source.entries[Int(index)]
+                index = entry.next
+                return (entry.surface, entry.weight)
             }
         }
+        func makeIterator() -> Iterator { Iterator(index: source.readings[id].phrase) }
+        subscript(phrase: String) -> Double? { first { $0.key == phrase }?.value }
+        var keys: [String] { map(\.key) }
+    }
 
-        subscript(phrase: String) -> Double? { entries.first { $0.key == phrase }?.value }
-        func makeIterator() -> IndexingIterator<[Element]> { entries.makeIterator() }
-        var keys: [String] { entries.map(\.key) }
-        var candidates: [String] {
-            // 穩定排序保留同權重詞的首次出現順序。
-            entries.count == 1 ? keys : entries.sorted { $0.value > $1.value }.map(\.key)
+    struct ReadingTable {
+        var indices: Range<Int> { 0..<source.phraseCount }
+        var keys: [String] { indices.map { source.key(at: $0) } }
+        subscript(reading: String) -> ReadingWeights? {
+            guard let id = source.id(for: reading), id < source.phraseCount else { return nil }
+            return ReadingWeights(id: id)
         }
     }
 
     struct PhraseContextStats {
-        let surfaceWeights: [String: Double]
-        let readingSurfaceWeights: [String: ReadingWeights]
-
-        // 讓特徵與詞庫契約檢查共用同一份讀音索引。
-        struct ReadingMetric {
-            let weights: [String: ReadingWeights]
-            let field: KeyPath<ReadingWeights, Int>
-            subscript(reading: String) -> Int? { weights[reading]?[keyPath: field] }
+        struct SurfaceWeights {
+            var count: Int { source.surfaceCount }
+            subscript(surface: String) -> Double? { source.weight(for: surface) }
+            func forEach(_ visit: (String, Double) -> Void) {
+                for index in source.surfaceEntries where index >= 0 {
+                    let entry = source.entries[Int(index)]
+                    visit(entry.surface, entry.weight)
+                }
+            }
         }
-        var readingCandidateCounts: ReadingMetric { ReadingMetric(weights: readingSurfaceWeights, field: \.sourceCount) }
-        var readingBestLengths: ReadingMetric { ReadingMetric(weights: readingSurfaceWeights, field: \.bestLength) }
+        let surfaceWeights = SurfaceWeights()
+        let readingSurfaceWeights = ReadingTable()
 
-        // 已發布模型與訓練器對已收錄詞採用最低權重 1；規則分詞使用原始權重。
+        struct ReadingMetric {
+            let field: KeyPath<LexiconStorage.Reading, Int32>
+            subscript(reading: String) -> Int? {
+                guard let id = source.id(for: reading), id < source.phraseCount else { return nil }
+                return Int(source.readings[id][keyPath: field])
+            }
+        }
+        var readingCandidateCounts: ReadingMetric { ReadingMetric(field: \.sourceCount) }
+        var readingBestLengths: ReadingMetric { ReadingMetric(field: \.bestLength) }
+
+        // 已發布模型與訓練器對已收錄詞採用最低權重 1，規則分詞使用原始權重。
         func modelLogWeight(for surface: String) -> Double {
             guard let weight = surfaceWeights[surface] else { return 0 }
             return log1p(max(1, weight)) / 10
         }
+    }
 
-        static let empty = PhraseContextStats(surfaceWeights: [:], readingSurfaceWeights: [:])
+    // 只在查詢命中時取出候選，並保留各實例自己的覆寫順位。
+    struct CandidateMap {
+        let phrases: Bool
+        var overrides = [String: [String]]()
+
+        private func head(_ id: Int) -> Int32 {
+            phrases ? source.readings[id].phrase : source.readings[id].common
+        }
+
+        var count: Int {
+            let base = phrases ? source.phraseCount : source.commonCount
+            return overrides.keys.reduce(base) { n, key in
+                n + ((source.id(for: key).map(head) ?? -1) < 0 ? 1 : 0)
+            }
+        }
+
+        var keys: [String] {
+            var result: [String] = []
+            result.reserveCapacity(count)
+            for id in source.readings.indices where head(id) >= 0 { result.append(source.key(at: id)) }
+            for key in overrides.keys where (source.id(for: key).map(head) ?? -1) < 0 { result.append(key) }
+            return result
+        }
+
+        subscript(reading: String) -> [String]? {
+            if let values = overrides[reading] { return values }
+            guard let id = source.id(for: reading) else { return nil }
+            return source.candidates(start: head(id))
+        }
+    }
+
+    func forEachSingleCharacter(_ visit: (String, String) -> Void) {
+        Self.source.forEachSingleCharacter(visit)
+        for (reading, values) in overrideCharacterMap {
+            for value in values where value.count == 1 && Self.isDisplayableCandidate(value) {
+                visit(reading, value)
+            }
+        }
     }
 
     private static func isToneMark(_ scalar: Unicode.Scalar) -> Bool {
@@ -58,17 +110,13 @@ struct LexiconStore {
     }
     private static let allowedCandidatePunctuation = CharacterSet(charactersIn: "，。、！？：；（）「」『』《》〈〉—…．·")
     // 資源在程序生命週期內不變，共用底層資料；覆寫與查詢快取仍屬於各實例。
-    private static let sourceCommonCharacterMap = loadCommonCharacterMap()
-    private static let phraseData = loadPhraseData()
-    private static var sourcePhraseCandidateMap: [String: [String]] { phraseData.candidates }
-    private static let sourceReadingPrefixes = loadReadingPrefixes(
-        phraseCandidateMap: sourcePhraseCandidateMap, commonCharacterMap: sourceCommonCharacterMap)
+    private static let sourceCommonCharacterMap = CandidateMap(phrases: false)
+    private static let sourcePhraseCandidateMap = CandidateMap(phrases: true)
+    private static let sourceReadingPrefixes = loadReadingPrefixes()
     private static let sourceCharacterReadings: [Character: Set<String>] = {
         var result: [Character: Set<String>] = [:]
-        for (reading, values) in sourceCommonCharacterMap {
-            for value in values where value.count == 1 && isDisplayableCandidate(value) {
-                result[value.first!, default: []].insert(reading)
-            }
+        source.forEachSingleCharacter { reading, value in
+            result[value.first!, default: []].insert(reading)
         }
         return result
     }()
@@ -86,21 +134,10 @@ struct LexiconStore {
         let inferredToneCount: Int
     }
 
-    private final class ToneCompletionIndex {
-        private let lock = NSLock()
-        private var index: [String: [String]]?
-
-        func readings(for base: String, build: () -> [String: [String]]) -> [String] {
-            lock.lock()
-            defer { lock.unlock() }
-            if index == nil { index = build() }
-            return index?[base] ?? []
-        }
-    }
-    private let toneCompletionIndex = ToneCompletionIndex()
+    private let additionalToneVariants: [String: [String]]
     let overrideCharacterMap: [String: [String]]
-    let phraseCandidateMap: [String: [String]]
-    let commonCharacterMap: [String: [String]]
+    let phraseCandidateMap: CandidateMap
+    let commonCharacterMap: CandidateMap
     // 分詞只查完整讀音。需要前綴查詢時才建立共用表，覆寫項目另存以免複製整份表。
     private let additionalReadingPrefixes: Set<String>
     var readingPrefixes: Set<String> {
@@ -144,20 +181,31 @@ struct LexiconStore {
     }
 
     init(overrideCharacterMap: [String: [String]]) {
+        // 建構時完成共用詞庫初始化，避免把第一次載入延遲轉移到按鍵查詢。
+        _ = Self.source
         phraseCandidateMap = Self.sourcePhraseCandidateMap
         let sourceCommon = Self.sourceCommonCharacterMap
         self.overrideCharacterMap = Self.validatedOverrides(overrideCharacterMap,
             common: sourceCommon, phrases: phraseCandidateMap)
         // 通過驗證後才合併，反查、前綴與中英辨識也只會看到合法配對。
-        commonCharacterMap = self.overrideCharacterMap.reduce(into: sourceCommon) { result, entry in
-            result[entry.key] = entry.value + (result[entry.key] ?? []).filter { !entry.value.contains($0) }
-        }
+        var common = sourceCommon
         var prefixes = Set<String>()
-        for reading in self.overrideCharacterMap.keys
-            where sourceCommon[reading] == nil && phraseCandidateMap[reading] == nil {
-            Self.insertProperPrefixes(of: reading, into: &prefixes)
+        var variants: [String: [String]] = [:]
+        for (key, values) in self.overrideCharacterMap {
+            let existing = sourceCommon[key]
+            common.overrides[key] = values + (existing ?? []).filter { !values.contains($0) }
+            let id = Self.source.id(for: key)
+            if id == nil { Self.insertProperPrefixes(of: key, into: &prefixes) }
+            if id.map({ Self.source.readings[$0].allowsCompletion }) != true,
+               values.contains(where: {
+                   (2...8).contains($0.count) && $0.unicodeScalars.allSatisfy(HanCharacter.contains)
+               }) {
+                variants[Self.baseReading(key), default: []].append(key)
+            }
         }
+        commonCharacterMap = common
         additionalReadingPrefixes = prefixes
+        additionalToneVariants = variants
     }
 
     func resolveCandidates(for buffer: String) -> [String] {
@@ -218,24 +266,9 @@ struct LexiconStore {
                   (0x3105...0x3129).contains($0.value) || Self.isToneMark($0)
               } }) else { return [] }
         let bases = readings.map(normalizeReading)
-        let variants = toneCompletionIndex.readings(for: bases.joined()) {
-            func hasPhrase(_ values: [String]) -> Bool {
-                values.contains {
-                    (2...8).contains($0.count) && $0.unicodeScalars.allSatisfy(HanCharacter.contains)
-                }
-            }
-            // 只登錄一次合法讀音。符合條件的候選在下方統一排序，無須另建全集與排序副本。
-            var index: [String: [String]] = [:]
-            index.reserveCapacity(commonCharacterMap.count)
-            for (key, values) in phraseCandidateMap where hasPhrase(values) {
-                index[normalizeReading(key), default: []].append(key)
-            }
-            for (key, values) in commonCharacterMap where hasPhrase(values) {
-                if let phrases = phraseCandidateMap[key], hasPhrase(phrases) { continue }
-                index[normalizeReading(key), default: []].append(key)
-            }
-            return index
-        }
+        let base = bases.joined()
+        var variants = Self.source.toneVariants(for: base)
+        if let extra = additionalToneVariants[base] { variants.append(contentsOf: extra) }
         var matches: [CompositionMatch] = []
         for variant in variants {
             let syllables = SessionCtl.splitReadingIntoSyllables(variant)
@@ -265,7 +298,9 @@ struct LexiconStore {
         return matches.filter { seen.insert($0.surface).inserted }
     }
 
-    func normalizeReading(_ reading: String) -> String {
+    func normalizeReading(_ reading: String) -> String { Self.baseReading(reading) }
+
+    static func baseReading(_ reading: String) -> String {
         var scalars = String.UnicodeScalarView()
         for scalar in reading.unicodeScalars where !Self.isToneMark(scalar) {
             scalars.append(scalar)
@@ -291,25 +326,6 @@ struct LexiconStore {
         return true
     }
 
-    private static func loadCommonCharacterMap() -> [String: [String]] {
-        var result = [String: [String]]()
-        if let url = resourceURL(named: "common_map", ext: "tsv"),
-           let text = try? String(contentsOf: url, encoding: .utf8) {
-            for line in text.split(whereSeparator: \.isNewline) {
-                let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-                guard parts.count == 2 else { continue }
-                let key = String(parts[0])
-                let value = String(parts[1])
-                if !key.isEmpty, !value.isEmpty {
-                    if result[key]?.contains(value) != true {
-                        result[key, default: []].append(value)
-                    }
-                }
-            }
-        }
-        return result
-    }
-
     /// 覆寫只能調整合法讀音的來源順位，不得建立去調或錯配別名。
     /// 新短語可依每個字的正式讀音組成；整詞讀音優先保留詞庫中的異讀與變調。
     static func validatedOverrides(_ overrides: [String: [String]]) -> [String: [String]] {
@@ -317,7 +333,7 @@ struct LexiconStore {
     }
 
     private static func validatedOverrides(_ overrides: [String: [String]],
-        common: [String: [String]], phrases: [String: [String]]) -> [String: [String]] {
+        common: CandidateMap, phrases: CandidateMap) -> [String: [String]] {
         guard !overrides.isEmpty else { return [:] }
         let characterReadings = sourceCharacterReadings
         return overrides.reduce(into: [:]) { result, entry in
@@ -347,44 +363,13 @@ struct LexiconStore {
     }
 
     static func loadPhraseContextStats() -> PhraseContextStats {
-        phraseData.stats
+        PhraseContextStats()
     }
 
-    private static func loadPhraseData() -> (candidates: [String: [String]], stats: PhraseContextStats) {
-        guard let url = resourceURL(named: "phrase_map", ext: "tsv"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return ([:], .empty)
-        }
-        var surfaceWeights = [String: Double]()
-        var readingSurfaceWeights = [String: ReadingWeights]()
-
-        let lines = text.split(whereSeparator: \.isNewline)
-        surfaceWeights.reserveCapacity(lines.count)
-        readingSurfaceWeights.reserveCapacity(lines.count)
-        for line in lines {
-            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            let reading = String(parts[0])
-            let phrase = String(parts[1])
-            let rawWeight = parts.count >= 3 ? Double(parts[2]) ?? 0 : 0
-            let weight = rawWeight.isFinite ? max(0, rawWeight) : 0
-            readingSurfaceWeights[reading, default: ReadingWeights()].record(phrase, weight: weight)
-            surfaceWeights[phrase] = max(surfaceWeights[phrase] ?? 0, weight)
-        }
-        let stats = PhraseContextStats(surfaceWeights: surfaceWeights, readingSurfaceWeights: readingSurfaceWeights)
-        return (readingSurfaceWeights.mapValues(\.candidates), stats)
-    }
-
-    private static func loadReadingPrefixes(
-        phraseCandidateMap: [String: [String]],
-        commonCharacterMap: [String: [String]]
-    ) -> Set<String> {
+    private static func loadReadingPrefixes() -> Set<String> {
         var prefixes = Set<String>()
-        for key in phraseCandidateMap.keys {
-            insertProperPrefixes(of: key, into: &prefixes)
-        }
-        for key in commonCharacterMap.keys where phraseCandidateMap[key] == nil {
-            insertProperPrefixes(of: key, into: &prefixes)
+        for id in source.readings.indices {
+            insertProperPrefixes(of: source.key(at: id), into: &prefixes)
         }
         return prefixes
     }
@@ -398,17 +383,26 @@ struct LexiconStore {
     }
 
     private func appendCandidates(forReading reading: String, into merged: inout [String], seen: inout Set<String>) {
-        func append(_ values: [String]?) {
-            guard let values else { return }
+        if let values = overrideCharacterMap[reading] {
             for value in values where seen.insert(value).inserted { merged.append(value) }
         }
-        append(overrideCharacterMap[reading])
+        // 同一次讀音查詢涵蓋兩份來源，直接走訪候選，不配置中間陣列。
+        guard let id = Self.source.id(for: reading) else { return }
+        let record = Self.source.readings[id]
+        func append(_ start: Int32) {
+            var index = start
+            while index >= 0 {
+                let entry = Self.source.entries[Int(index)]
+                if seen.insert(entry.surface).inserted { merged.append(entry.surface) }
+                index = entry.next
+            }
+        }
         if reading.count > 1 {
-            append(phraseCandidateMap[reading])
-            append(commonCharacterMap[reading])
+            append(record.phrase)
+            append(record.common)
         } else {
-            append(commonCharacterMap[reading])
-            append(phraseCandidateMap[reading])
+            append(record.common)
+            append(record.phrase)
         }
     }
 

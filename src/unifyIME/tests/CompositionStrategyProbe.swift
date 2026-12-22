@@ -77,6 +77,12 @@ enum CompositionStrategyProbe {
             UserFrequencyStore.flush()
             let savedConcurrent = (try? String(contentsOf: fastChIMEDataDir.appendingPathComponent("user_freq_v2_\(concurrent).tsv"), encoding: .utf8)) ?? ""
             check(savedConcurrent.contains("ㄕˋ\t是\t100"), "第3輪：並行記錄與保存不遺失詞頻")
+            let saturated = "smoke-limit-" + UUID().uuidString
+            let file = fastChIMEDataDir.appendingPathComponent("user_freq_v2_\(saturated).tsv")
+            try! "ㄕˋ\t是\t\(Int.max)\n".write(to: file, atomically: true, encoding: .utf8)
+            UserFrequencyStore.record(languageID: saturated, reading: "ㄕˋ", surface: "是")
+            check(UserFrequencyStore.frequency(languageID: saturated, reading: "ㄕˋ", surface: "是") == Int.max,
+                  "詞頻已達整數上限仍可選字")
         }
         if round == 0 || round == 4 {
             let first = LexiconStore(overrideCharacterMap: ["ㄕˋ": ["是"]])
@@ -219,6 +225,53 @@ enum CompositionStrategyProbe {
                         "混打掃描與候選視窗的組字預覽相同（\(input)，\(selection)）")
                 }
             }
+        }
+        if round == 0 && CommitModel.shared == nil {
+            let provider = TraditionalChineseProvider(overrideCharacterMap: [:], ranker: CoreMLCandidateRanker())
+            let readings = ["ㄑㄩ", "ㄒㄧㄠ"] + Array(repeating: ["ㄓㄨㄥ", "ㄨㄣˊ"], count: 3).flatMap { $0 }
+            let tokens = readings.map { InputToken(languageID: provider.languageID, rawValue: $0) }
+            let context = ChineseCharacterContext.decode(tokens, walker: provider.readingWalker)
+            check(context?.allSatisfy { $0.rawLength == $0.reading.count } == true,
+                  "長句組字的鍵位長度與注音相符")
+            let sounds = ["ㄊㄚ", "ㄇㄣˊ", "ㄇㄧˋ", "ㄇㄧˋ", "ㄗㄨˇ", "ㄐㄧㄢˋ", "ㄌㄜ˙", "ㄧˊ", "ㄍㄜ˙"]
+            func path(_ words: [String]) -> [ComposedSegment] {
+                var start = 0
+                return words.map { word in
+                    let end = start + word.count
+                    let reading = sounds[start..<end].joined()
+                    defer { start = end }
+                    return ComposedSegment(languageID: "zh-Hant", reading: reading, value: word,
+                                           start: start, length: word.count, rawLength: reading.count)
+                }
+            }
+            var original = path(["他們", "秘密", "組", "見", "了", "一個"])
+            let proposal = path(["他們", "密", "密", "組建", "了", "一個"])
+            check(ChineseCharacterContext.preferred(proposal, over: original) ==
+                  path(["他們", "秘密", "組建", "了", "一個"]), "長句分區判斷，另一處的搭配不能帶動無依據的改字")
+            original[3].confirmation = .confirmed
+            check(ChineseCharacterContext.preferred(proposal, over: original) == original,
+                  "不跨越已確認的片段重新分詞")
+            _ = SessionCtl.resolveWalk(readings)
+            let language = provider.languageID
+            let frequencyFile = fastChIMEDataDir.appendingPathComponent("user_freq_v2_\(language).tsv")
+            let savedFrequency = try? Data(contentsOf: frequencyFile)
+            defer {
+                UserFrequencyStore.flush()
+                if let savedFrequency { try! savedFrequency.write(to: frequencyFile, options: .atomic) }
+                else { try? FileManager.default.removeItem(at: frequencyFile) }
+            }
+            let revision = UserFrequencyStore.revision(for: language)
+            UserFrequencyStore.record(languageID: language, reading: readings.prefix(2).joined(), surface: "取消")
+            let testPhones = Array(readings.prefix(4))
+            check(CommitModelRequest.preservingPreferences("取銷中聞", baseline: "取消中文", readings: testPhones)
+                  == "取消中聞", "本機 AI 保留已選過的整詞，同句其他位置仍可修正")
+            check(CommitModelRequest.preservingPreferences("取銷中聞", baseline: "取蕭中文", readings: testPhones)
+                  == "取銷中聞", "同讀音的其他詞形不會被鎖定")
+            check(UserFrequencyStore.revision(for: language) != revision &&
+                  ChineseCharacterContext.decode(tokens, walker: provider.readingWalker) == nil,
+                  "省略聲調的詞頻紀錄仍會交回原分詞")
+            check(SessionCtl.resolveWalk(readings) == provider.resolveComposition(tokens: tokens),
+                  "學習後重新解碼，不沿用舊快取")
         }
         print("策略驗證：\(passed) 通過／\(failed) 失敗")
         if failed > 0 { exit(2) }

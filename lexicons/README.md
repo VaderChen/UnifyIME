@@ -93,6 +93,30 @@ python3 scripts/build_usage_pairs.py \
   src/unifyIME/Resources/usage_pairs.bin
 ```
 
+### 長句字元條件機率
+
+全一輸入法的 `usage_ngrams.bin` 與 `usage_pairs.bin` 包含由 **agentlans** 發布的 [traditional-chinese 繁體中文資料庫](https://huggingface.co/datasets/agentlans/traditional-chinese) 衍生的統計。原資料庫和這兩份衍生統計採用 [Open Data Commons Attribution License 1.0（ODC-By 1.0）](https://opendatacommons.org/licenses/by/1-0/)。建置時會將本說明一併放入 `Contents/Resources/Lexicon-Licenses.md`，未安裝本機 AI 的使用者也可查閱。
+
+來源分片依 `phonetic-training.json` 核對。各分片均含 10,000 篇文件。
+
+| 分片 | SHA-256 |
+| --- | --- |
+| `tw-1.jsonl.zst` | `d2c417ca415dc57f1af2ea7bb0fd0ea0971b9473f5693ed1d4e5312966fcde97` |
+| `tw-8.jsonl.zst` | `cef87eb016258ae80670aee09d005cbf2c780a856055ce507e08485ba586ed84` |
+| `tw-16.jsonl.zst` | `ff914a81d9a07c8a8c47231273153519975626b0c135fc90491cce691a8421e3` |
+| `tw-24.jsonl.zst` | `55e2df78ea649cb80741d5d1bce3101912f1ab1a3a625a14b81a4a5ead1713b1` |
+
+重建長句統計表只讀取指定版本的 `context_counts.bin`，不讀取輸入測試的文章或按鍵。程式會核對來源 SHA-256 為 `dd43d7d5c6bd5696fad2a44c7abe202ef61008133199af61a3e15345c3f209d5`。重建後 `usage_ngrams.bin` 的 SHA-256 為 `19dd1c3b6193882355de2fed6cbe0cd5459ce56dae935995da8d1969c1506e8a`。
+
+建表時將一至四字的觀測數轉成條件機率。各長度的最低觀察次數依序為 1、2、4、8。若前文出現 `n` 次，採用 `8 + 1.8 × √n` 作為較短前文的先驗權重。機率以十倍負自然對數四捨五入後存成一個位元組。索引每 64 筆用一組位元記錄是否有更長的前文。統計表保留 2,469,433 筆二至四字觀測及句界組合，檔案大小為 10,310,351 位元組。輸入法可直接映射檔案查詢，毋須展開完整計數表或啟動外部執行環境。
+
+```sh
+python3 scripts/build_usage_ngrams.py \
+  "$HOME/Library/Application Support/UnifyIME/CommitModel/76658a7653618590e589c8865a9d29fba6adb8a9f3c954e0e6599f8e50d002b3/context_counts.bin" \
+  src/unifyIME/Resources/usage_ngrams.bin
+python3 src/unifyIME/scripts/context_usage_smoke.py
+```
+
 ## 混打用英文詞頻
 
 混打引擎使用 wordfreq 3.0.2 的英文詞頻，估計連續字母組成英文詞的可能性。此統計表隨程式離線提供。重建使用上游語料，輸入測試的例句與答案均不參與建表。[wordfreq 3.0.2](https://doi.org/10.5281/zenodo.7199437)

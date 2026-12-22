@@ -8,10 +8,38 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from build_context_stats import RESOURCES, corrupted_subtitle, readings_by_word, usage_evidence
+from build_usage_ngrams import LIMIT
 from build_usage_pairs import polyphonic
 
 
 class UsageTests(unittest.TestCase):
+    def test_character_context(self):
+        data = (RESOURCES / "usage_ngrams.bin").read_bytes()
+        magic, groups, rows = struct.unpack_from("<8sII", data)
+        self.assertEqual(magic, b"UTWGRAM2")
+        index = 16 + LIMIT
+        blocks = index + (LIMIT + groups + 1) * 4
+        start = blocks + ((rows + 63) // 64) * 12
+        self.assertEqual(len(data), start + 3 * rows)
+        prefix_count = 0
+        for base, mask in struct.iter_unpack("<IQ", memoryview(data)[blocks:start]):
+            self.assertEqual(base, prefix_count)
+            prefix_count += bin(mask).count("1")
+        self.assertEqual(prefix_count, groups)
+        previous = 0
+        for (entry,) in struct.iter_unpack("<I", memoryview(data)[index:blocks]):
+            end = entry >> 8
+            if end < previous or end > rows:
+                self.fail("前文索引超出資料範圍")
+            last = 0
+            for row in range(previous, end):
+                char, = struct.unpack_from("<H", data, start + 3 * row)
+                if not (last < char < LIMIT and (char == 1 or char >= 0x3400)):
+                    self.fail("後繼字未依字碼排列或不是漢字與句界")
+                last = char
+            previous = end
+        self.assertEqual(previous, rows)
+
     def test_usage_pairs(self):
         data = (RESOURCES / "usage_pairs.bin").read_bytes()
         self.assertEqual(data[:8], b"UTWPAIR2")

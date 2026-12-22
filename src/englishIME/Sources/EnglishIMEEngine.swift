@@ -7,74 +7,95 @@ private struct EnglishLexiconEntry {
 }
 
 private enum EnglishLexiconStore {
+    // 同一筆詞條有兩個次序。依詞頻排列本體，以一份編號陣列按拼字排列。
+    // 相同拼字與前綴必然相鄰，不必為每個前綴各建一張候選表。
     private struct Index {
         let entries: [EnglishLexiconEntry]
-        let exact: [String: [Int]]
-        let prefixes: [String: [Int]]
-    }
-    // Swift 的 static let 只初始化一次；不可變索引不需要逐次查詢加鎖。
-    // 完整詞條只保存一份，精確與前綴索引僅保存編號。
-    private static let index = loadIndex()
+        let bySpelling: [Int]
 
-    static func entries() -> [EnglishLexiconEntry] {
-        index.entries
+        func lowerBound(_ key: String) -> Int {
+            var low = 0
+            var high = bySpelling.count
+            while low < high {
+                let middle = (low + high) >> 1
+                if entries[bySpelling[middle]].normalized < key { low = middle + 1 }
+                else { high = middle }
+            }
+            return low
+        }
+
+        func endOfExact(_ key: String, from start: Int) -> Int {
+            var position = start
+            while position < bySpelling.count && entries[bySpelling[position]].normalized == key {
+                position += 1
+            }
+            return position
+        }
     }
+
+    private static let index = loadIndex()
+    private static let recent = BoundedLRUCache<String, [Int]>(capacity: 512)
+    static func entries() -> [EnglishLexiconEntry] { index.entries }
 
     private static func loadIndex() -> Index {
         var loadedEntries: [EnglishLexiconEntry] = []
-
         if let url = resourceURL(named: "english_words", ext: "tsv"),
-           let text = try? String(contentsOf: url, encoding: .utf8) {
-            for line in text.split(whereSeparator: \.isNewline) {
-                let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
-                guard parts.count >= 4 else { continue }
-                let normalized = String(parts[0])
-                let surface = String(parts[1])
-                let weight = Int(parts[2]) ?? 0
-                guard !normalized.isEmpty, !surface.isEmpty else { continue }
-                let entry = EnglishLexiconEntry(
-                    normalized: normalized,
-                    surface: surface,
-                    weight: weight
-                )
-                loadedEntries.append(entry)
+           var text = try? String(contentsOf: url, encoding: .utf8) {
+            // UTF-8 中定位前三個欄位。跳過例句與解釋，避免為每一列作字素切分。
+            text.withUTF8 { bytes in
+                var start = 0
+                while start < bytes.count {
+                    let end = bytes[start...].firstIndex { $0 == 10 || $0 == 13 } ?? bytes.count
+                    let line = bytes[start..<end]
+                    start = end + 1
+                    guard let first = line.firstIndex(of: 9), first != line.startIndex,
+                          let second = line[(first + 1)...].firstIndex(of: 9), second > first + 1,
+                          let third = line[(second + 1)...].firstIndex(of: 9) else { continue }
+                    let spelling = line[..<first]
+                    let form = line[(first + 1)..<second]
+                    let normalized = String(decoding: spelling, as: UTF8.self)
+                    let surface = spelling.elementsEqual(form) ? normalized : String(decoding: form, as: UTF8.self)
+                    let weight = Int(String(decoding: line[(second + 1)..<third], as: UTF8.self)) ?? 0
+                    loadedEntries.append(EnglishLexiconEntry(normalized: normalized, surface: surface, weight: weight))
+                }
             }
         }
-
         loadedEntries.sort { lhs, rhs in
             if lhs.weight != rhs.weight { return lhs.weight > rhs.weight }
             if lhs.normalized != rhs.normalized { return lhs.normalized < rhs.normalized }
             return lhs.surface < rhs.surface
         }
-        var exactMap: [String: [Int]] = [:]
-        var prefixMap: [String: [Int]] = [:]
-        for (entryID, entry) in loadedEntries.enumerated() {
-            exactMap[entry.normalized, default: []].append(entryID)
-            var prefix = ""
-            for character in entry.normalized.dropLast() {
-                prefix.append(character)
-                prefixMap[prefix, default: []].append(entryID)
-            }
-        }
-        // 全域排序與各索引使用同一順位，無須逐前綴再次排序。
-        return Index(entries: loadedEntries, exact: exactMap, prefixes: prefixMap)
+        // 穩定排序讓同一拼字的多個詞形保有原先的權重和大小寫順位。
+        let bySpelling = loadedEntries.indices.sorted { loadedEntries[$0].normalized < loadedEntries[$1].normalized }
+        return Index(entries: loadedEntries, bySpelling: bySpelling)
     }
 
-    static func exactCandidates(for normalized: String) -> LazyMapSequence<[Int], EnglishLexiconEntry> {
-        (index.exact[normalized] ?? []).lazy.map { index.entries[$0] }
+    static func exactCandidates(for normalized: String) -> LazyMapSequence<ArraySlice<Int>, EnglishLexiconEntry> {
+        let start = index.lowerBound(normalized)
+        let end = index.endOfExact(normalized, from: start)
+        return index.bySpelling[start..<end].lazy.map { index.entries[$0] }
     }
 
-    static func prefixCandidates(for normalized: String, limit: Int = 20) -> LazyMapSequence<ArraySlice<Int>, EnglishLexiconEntry> {
-        let ids = normalized.isEmpty ? [] : (index.prefixes[normalized] ?? [])
-        return ids.prefix(max(0, limit)).lazy.map { index.entries[$0] }
+    static func prefixCandidates(for normalized: String) -> LazyMapSequence<[Int], EnglishLexiconEntry> {
+        if let ids = recent.value(for: normalized) { return ids.lazy.map { index.entries[$0] } }
+        let start = index.endOfExact(normalized, from: index.lowerBound(normalized))
+        var end = start
+        while !normalized.isEmpty, end < index.bySpelling.count,
+              index.entries[index.bySpelling[end]].normalized.hasPrefix(normalized) { end += 1 }
+        // 字典序用來定位，候選窗仍依原始全域順位取前 20 筆。
+        let ids = Array(index.bySpelling[start..<end].sorted().prefix(20))
+        recent.store(ids, for: normalized)
+        return ids.lazy.map { index.entries[$0] }
     }
 
     static func hasExactCandidates(for normalized: String) -> Bool {
-        index.exact[normalized] != nil
+        let start = index.lowerBound(normalized)
+        return start < index.bySpelling.count && index.entries[index.bySpelling[start]].normalized == normalized
     }
 
     static func canExtend(prefix normalized: String) -> Bool {
-        index.prefixes[normalized] != nil
+        let start = index.endOfExact(normalized, from: index.lowerBound(normalized))
+        return start < index.bySpelling.count && index.entries[index.bySpelling[start]].normalized.hasPrefix(normalized)
     }
 
     static func exactSurfaceMatches(for normalized: String, surface: String) -> Bool {

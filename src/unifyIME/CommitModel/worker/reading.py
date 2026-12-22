@@ -36,6 +36,7 @@ class G2PW:
         if self.tokenizer.token_to_id('[CLS]') != 101 or self.tokenizer.token_to_id('[SEP]') != 102:
             raise ValueError('g2pW 的 tokenizer 字表不符')
         options = ort.SessionOptions()
+        options.enable_cpu_mem_arena = False
         options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(str(model/'g2pw.onnx'), options, providers=['CPUExecutionProvider'])
@@ -53,7 +54,7 @@ class G2PW:
     def handles(self, char, reading):
         return reading in self.labels.get(char, {})
 
-    @lru_cache(maxsize=8192)
+    @lru_cache(maxsize=256)
     def tokens(self, text):
         return self.tokenizer.encode(text)
 

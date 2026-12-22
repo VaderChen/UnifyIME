@@ -429,7 +429,12 @@ extension SessionCtl {
         prediction: UnifiedCompositionPrediction
     ) -> [CandidateEntry] {
         let entries = prediction.presentation.candidateEntries
-        let alternatives = boundaryCandidateEntries(segments: prediction.presentation.baseSegments)
+        var alternatives = boundaryCandidateEntries(segments: prediction.presentation.baseSegments)
+        if currentReading.isEmpty, candidateMode || basicCandidateWindowRequested,
+           let focus = prediction.presentation.focusedSegment {
+            alternatives += ReadingBoundary.alternatives(for: focus, in: prediction.presentation.baseSegments,
+                                                        state: unifiedState())
+        }
         guard !alternatives.isEmpty else { return entries }
         let current = entries.first
         let preferred = Array(entries.lazy.filter { entry in
@@ -453,6 +458,7 @@ extension SessionCtl {
             resolvedSelectedIndex = min(selectedCandidateIndex, max(entries.count - 1, 0))
         }
         return PredictionSnapshot(
+            readings: state.allReadings,
             prediction: prediction,
             candidateEntries: entries,
             selectedCandidateIndex: resolvedSelectedIndex,

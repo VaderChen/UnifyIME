@@ -37,7 +37,10 @@ class CharacterContextTests(unittest.TestCase):
                 grams.append(key)
         rows = [(key, rng.randrange(1, 256)) for key in grams]
         rng.shuffle(rows)
-        rows.extend([(1, 2), (1, 7)])
+        # 低 32 位相同但分組不同，包含數值邊界及大於 32 位的觀測量。
+        rows.extend([(1, 2), (1, 7), (2, 255), (0x10002, 256), (0x100010002, 1 << 36),
+                     (0x1000100010002, 254), (0xffff000000010002, 65536)])
+        grams.extend(key for key, _ in rows[-6:])
         total = 100000
         counts = dict(rows)
         with tempfile.TemporaryDirectory() as directory:
@@ -49,6 +52,16 @@ class CharacterContextTests(unittest.TestCase):
         for gram in grams + [key ^ 0xff for key in grams]:
             self.assertEqual(context.count(gram), counts.get(gram, 0))
             self.assertEqual(context.log_probability(gram), reference(counts, total, gram))
+
+    def test_missing_low_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sparse"
+            path.write_bytes(b"UCHGRAM1" + struct.pack("<QQQ", 777, (1 << 32) + 1, 255))
+            context = CharacterContext(path)
+        self.assertEqual(context.count(1), 0)
+        self.assertEqual(context.count((1 << 32) + 1), 255)
+        self.assertEqual(context.count((2 << 32) + 1), 0)
+        self.assertEqual(context.log_probability(1), math.log(0.1 / 777))
 
 
 if __name__ == "__main__":

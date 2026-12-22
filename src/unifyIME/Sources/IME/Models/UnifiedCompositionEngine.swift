@@ -178,7 +178,17 @@ struct UnifiedCompositionPrediction {
     let presentation: CompositionPresentationState
 }
 
+extension ComposedSegment {
+    /// 以組字時的音節界線為準。串接後重切可能把相鄰兩個音節合為一個。
+    func syllables(in readings: [String]) -> [String] {
+        guard start >= 0, length > 0, start + length <= readings.count else { return [] }
+        let slice = readings[start..<(start + length)]
+        return slice.joined() == reading ? Array(slice) : []
+    }
+}
+
 struct PredictionSnapshot {
+    let readings: [String]
     let prediction: UnifiedCompositionPrediction
     let candidateEntries: [CandidateEntry]
     let selectedCandidateIndex: Int
@@ -201,12 +211,12 @@ struct PredictionSnapshot {
     var displayedSegments: [ComposedSegment] {
         guard shouldPreviewSelection else {
             let lockedBase = UnifiedCompositionEngine.applyExplicitLocks(
-                to: presentation.displayedSegments,
+                to: presentation.displayedSegments, readings: readings,
                 segmentOverrides: segmentOverrides,
                 explicitLockedKeys: explicitLockedKeys
             )
             return UnifiedCompositionEngine.applyExplicitLocks(
-                to: lockedBase,
+                to: lockedBase, readings: readings,
                 segmentOverrides: previewSegmentOverrides,
                 explicitLockedKeys: previewLockedKeys
             )
@@ -216,7 +226,7 @@ struct PredictionSnapshot {
         return Self.materializeSelection(
             entry: selectedEntry,
             focus: focus,
-            baseSegments: presentation.baseSegments
+            baseSegments: presentation.baseSegments, readings: readings
         )
     }
 
@@ -262,9 +272,9 @@ struct PredictionSnapshot {
     static func materializeSelection(
         entry: CandidateEntry,
         focus: ComposedSegment,
-        baseSegments: [ComposedSegment]
+        baseSegments: [ComposedSegment], readings: [String]
     ) -> [ComposedSegment] {
-        materializeSelectionSegments(entry: entry, focus: focus, baseSegments: baseSegments).map { segment in
+        materializeSelectionSegments(entry: entry, focus: focus, baseSegments: baseSegments, readings: readings).map { segment in
             var result = segment
             let key = entry.replacementKey
             if segment.start < key.start + key.length && key.start < segment.start + segment.length {
@@ -280,7 +290,7 @@ struct PredictionSnapshot {
     private static func materializeSelectionSegments(
         entry: CandidateEntry,
         focus: ComposedSegment,
-        baseSegments: [ComposedSegment]
+        baseSegments: [ComposedSegment], readings: [String]
     ) -> [ComposedSegment] {
         let key = entry.replacementKey
         let spansMultipleSegments = key.start == focus.start && key.length == focus.length
@@ -315,7 +325,7 @@ struct PredictionSnapshot {
                 )]
             }
 
-            let syllables = UnifiedCompositionEngine.splitReadingIntoSyllables(focus.reading)
+            let syllables = focus.syllables(in: readings)
             let originalChars = Array(focus.value)
             guard syllables.count == focus.length,
                   originalChars.count >= focus.length,
@@ -637,7 +647,7 @@ enum UnifiedCompositionEngine {
     }
 
     static func applyExplicitLocks(
-        to segments: [ComposedSegment],
+        to segments: [ComposedSegment], readings: [String],
         segmentOverrides: [CompositionSegmentKey: String],
         explicitLockedKeys: Set<CompositionSegmentKey>
     ) -> [ComposedSegment] {
@@ -660,7 +670,7 @@ enum UnifiedCompositionEngine {
                 }
             guard !locks.isEmpty else { return [segment] }
 
-            let syllables = splitReadingIntoSyllables(segment.reading)
+            let syllables = segment.syllables(in: readings)
             let chars = Array(segment.value)
             guard syllables.count == segment.length, chars.count >= segment.length else {
                 if let exact = locks.first(where: { $0.0.start == segment.start && $0.0.length == segment.length }) {

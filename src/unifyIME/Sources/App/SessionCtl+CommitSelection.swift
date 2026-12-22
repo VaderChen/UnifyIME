@@ -118,7 +118,7 @@ extension SessionCtl {
         var state = unifiedState()
         let focusRange = focus.start..<(focus.start + focus.length)
         let chosenSegments = PredictionSnapshot.materializeSelection(
-            entry: entry, focus: focus, baseSegments: snap.presentation.baseSegments
+            entry: entry, focus: focus, baseSegments: snap.presentation.baseSegments, readings: state.allReadings
         )
         let previewSegments = chosenSegments.filter { segment in
             let segmentRange = segment.start..<(segment.start + segment.length)
