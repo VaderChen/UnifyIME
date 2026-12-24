@@ -27,7 +27,7 @@
 
 ## 安裝與啟用
 
-最新版 **1.26.1222 build 1902** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **17.6 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1222-build-1902/UnifyIME-1.26.1222-build-1902-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1222-build-1902)
+最新版 **1.26.1225 build 0733** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **17.5 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1225-build-0733/UnifyIME-1.26.1225-build-0733-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1225-build-0733)
 
 1. 開啟下載的 DMG。
 2. 雙擊帶有全一輸入法圖示的 **「安裝全一輸入法」**，程式會自動安裝並啟動輸入法。
@@ -42,13 +42,13 @@
 
 ### 啟用本機選字模型
 
-**從 build 0725 升級時，OTA 會先更新主程式。**若要使用本機 AI，請在更新後從輸入法選單選「下載本機選字模型…」。已驗證的相同執行環境可沿用，只需下載約 **748 MB** 的新權重。安裝完成前仍可用純詞庫輸入。
+**從舊版升級時，OTA 會先更新主程式。**build 1902 及更早版本的權重不能搭配本版。若要使用本機 AI，請在更新後從輸入法選單選「下載本機選字模型…」。已驗證的相同執行環境可沿用，只需下載約 **395 MB** 的新權重。安裝完成前仍可用純詞庫輸入。
 
-**首次安裝 AI** 時，請從輸入法選單選「下載本機選字模型…」。執行環境和權重合計約 **868 MB**。確認視窗會顯示實際下載大小。按 **「下載並安裝」** 或 Return 開始下載，按「取消」或 Esc 關閉確認視窗。
+**首次安裝 AI** 時，請從輸入法選單選「下載本機選字模型…」。執行環境和權重合計約 **515 MB**。確認視窗會顯示實際下載大小。按 **「下載並安裝」** 或 Return 開始下載，按「取消」或 Esc 關閉確認視窗。
 
 安裝視窗顯示下載階段、已下載大小和百分比，並提供取消操作。下載期間仍可使用規則排序。安裝驗證後，可從選單開關 **「使用本機 AI 輔助選字」**，排序與讀音校正在 Mac 上離線執行。
 
-要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1222-build-1902)
+要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1225-build-0733)
 
 ```sh
 "$HOME/Library/Input Methods/全一輸入法.app/Contents/MacOS/UnifyIME" \
@@ -181,7 +181,7 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 
 ## 最近修正與驗證
 
-### 1.26.1225 build 0733（候選版）
+### 1.26.1225 build 0733
 
 本機 AI 改用一個可輸入讀音的模型，取代原有的多個小模型。AI 的記憶體用量峰值由 2,392 MB 降至 721 MB，權重下載量由 748 MB 減至 395 MB。
 
@@ -189,15 +189,13 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 
 主測從 1,246 降至 1,123 段。其中 196 段的原文把「了」誤作「瞭」，本版輸出「了」而計為錯誤。其餘 1,506 段為 1,122 與 1,123，錯字減少 6%。[實測方法、退步案例與限制](doc/發布驗證_20261225_0733.md)
 
-此組態已完成測試。正式發行前，安裝與內建更新仍使用上方列出的版本。
+[升級後更新 AI 權重](#啟用本機選字模型)
 
 ### 1.26.1222 build 1902
 
 純詞庫改善音節切分和重複詞處理。本機 AI 會核對同音字的前後文、專名與多音字讀音，並保留手動選定的詞段。停頓預設為 1.5 秒，預覽後仍可編輯，按 Enter 才送出。
 
 相較 build 0725，啟用本機 AI 後，主測 30,320 個漢字的全對段數從 1,137 增至 1,246，補測 30,315 個漢字從 1,134 增至 1,252。兩批重播時間分別縮短 40.13%、33.92%，峰值 RSS 降低 35.27%、35.23%。[實測方法、退步段數與限制](doc/發布驗證_20261222_1902.md)
-
-[升級後更新 AI 權重](#啟用本機選字模型)
 
 ### 1.26.1222 build 0725
 
