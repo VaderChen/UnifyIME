@@ -21,7 +21,7 @@ extension SessionCtl {
         pendingCommitModelPreparation = nil
         guard let model = CommitModel.shared, !candidateMode,
               vocabularySelectionAnchor == nil, CommitModelRequest.permitsLocks(explicitLockedKeys),
-              allReadings.count >= (currentReading.isEmpty ? 3 : 1) else {
+              hasComposition else {
             preparedCommitModel?.cancel()
             preparedCommitModel = nil
             return
@@ -58,11 +58,11 @@ extension SessionCtl {
                   ModelPreviewDelay.milliseconds == delay,
                   let answer = ticket.answer(until: .now()), answer != request.baseline,
                   input.markedRange() == marked, self.modelRequest(input) == request else { return }
-            // 模型輸出與讀音一一對應，AppKit 的游標則以 UTF-16 計算。
+            // 模型輸出與讀音逐格對應，AppKit 的游標則以 UTF-16 計算。
             // 副本補完音節時可能新增詞界。游標後方的音節數保持不變。
             let suffixCount = self.allReadings.count - self.currentCompositionCursorIndex()
             let index = max(0, request.readings.count - suffixCount)
-            self.renderMarkedText(input, preview: answer, previewCursor: answer.prefix(index).utf16.count)
+            self.renderMarkedText(input, preview: answer, previewCursor: answer.prefix(request.characterCount(ofReadings: index)).utf16.count)
         }
         pendingModelPreview = preview
         // 兩個條件都滿足才顯示。即使模型較慢，主執行緒也不等待。

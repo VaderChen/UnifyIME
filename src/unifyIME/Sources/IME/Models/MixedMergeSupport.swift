@@ -580,6 +580,9 @@ enum MixedCompositionResolver {
                 guard let reading = SessionCtl.mapKeySequence(String(characters[range])) else { return false }
                 return lexicon.commonCharacterMap[reading]?.contains(where: { $0.count == 1 }) == true
             }
+            func startsSyllable(_ key: Character) -> Bool {
+                SessionCtl.bopomofoMap[String(key)].map { ("ㄅ"..."ㄙ").contains($0) } ?? false
+            }
             // 也檢查「第一聲完整音節＋下一音節開頭」碰巧拼成英文的情形。
             for onset in start..<end where onset == start || isChineseSyllable(start..<onset) {
                 let limit = min(onset + 4, characters.count)
@@ -590,6 +593,9 @@ enum MixedCompositionResolver {
                         if isChineseSyllable(onset..<(stop + 1)) { return false }
                         break
                     }
+                    // 第一聲沒有聲調鍵。下一鍵是聲母時，這個音節已經打完。
+                    if stop + 1 < characters.count, startsSyllable(characters[stop + 1]),
+                       isChineseSyllable(onset..<(stop + 1)) { return false }
                 }
             }
             if followsEnglish { return true }

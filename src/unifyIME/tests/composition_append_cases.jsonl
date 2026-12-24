@@ -23,3 +23,5 @@
 {"name": "先住這裡", "raw": "vu05j45k4xu3", "expected": "先住這裡"}
 {"name": "第一聲後接介音起首的音節", "raw": "5ul4", "expected": "只要"}
 {"name":"短英文別名截斷注音詞","raw":"bj6ai4vuekal4","expected":"如墨西哥帽"}
+{"name": "第一聲連續音節", "raw": "u.3rugjh941u3rul3ejo4", "expected": "有機蔬菜比較貴"}
+{"name": "第一聲開頭的句子", "raw": "w828zorutjeji6", "expected": "他搭飛機出國"}

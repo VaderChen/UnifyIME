@@ -263,10 +263,20 @@ enum CompositionStrategyProbe {
             let revision = UserFrequencyStore.revision(for: language)
             UserFrequencyStore.record(languageID: language, reading: readings.prefix(2).joined(), surface: "取消")
             let testPhones = Array(readings.prefix(4))
-            check(CommitModelRequest.preservingPreferences("取銷中聞", baseline: "取消中文", readings: testPhones)
-                  == "取消中聞", "本機 AI 保留已選過的整詞，同句其他位置仍可修正")
-            check(CommitModelRequest.preservingPreferences("取銷中聞", baseline: "取蕭中文", readings: testPhones)
-                  == "取銷中聞", "同讀音的其他詞形不會被鎖定")
+            check(CommitModelRequest.preservingPreferences("取銷中聞".map(String.init),
+                      baseline: "取消中文".map(String.init), readings: testPhones).joined() == "取消中聞", "本機 AI 保留已選過的整詞，同句其他位置仍可修正")
+            check(CommitModelRequest.preservingPreferences("取銷中聞".map(String.init),
+                      baseline: "取蕭中文".map(String.init), readings: testPhones).joined() == "取銷中聞", "同讀音的其他詞形不會被鎖定")
+            var mixed = UnifiedCompositionState()
+            mixed.readings = ["ㄩㄥˋ", " ", "app", " ", "ㄗㄨㄛˋ", "，", "ㄏㄠˇ"]
+            mixed.compositionCursorIndex = mixed.readings.count
+            let mixedRequest = CommitModelRequest(baseline: "用 app 做，好", state: mixed, left: "")
+            check(mixedRequest?.units == ["用", " ", "app", " ", "做", "，", "好"]
+                  && mixedRequest?.characterCount(ofReadings: 4) == 6, "英文詞在模型請求中佔一格")
+            check(mixedRequest?.accepted("佣 app 作，好") == "佣 app 作，好"
+                  && mixedRequest?.accepted("用 apq 做，好") == nil && mixedRequest?.accepted("用 app 做，") == nil,
+                  "模型只能改寫中文子句")
+            check(CommitModelRequest(baseline: "用 app 坐做，好", state: mixed, left: "") == nil, "組字與讀音不對應時不送出")
             check(UserFrequencyStore.revision(for: language) != revision &&
                   ChineseCharacterContext.decode(tokens, walker: provider.readingWalker) == nil,
                   "省略聲調的詞頻紀錄仍會交回原分詞")

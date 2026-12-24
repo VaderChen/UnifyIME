@@ -3,46 +3,19 @@
 Apache License 2.0
 https://www.apache.org/licenses/LICENSE-2.0
 
-Qwen3-4B-Base MLX 量化版，Xylolabs，b24b9a02b1423b786beee3164b7bb286d7f448c4。
-https://huggingface.co/Xylolabs/Qwen3-4B-Base-MLX-4bit/tree/b24b9a02b1423b786beee3164b7bb286d7f448c4
-原始授權與變更通知位於 qwen3-base/LICENSE、qwen3-base/NOTICE。
-
-Qwen3.5-0.8B-TW-IME，alpha34727。權重轉為 MLX 量化格式。
+Qwen3.5-0.8B-TW-IME，alpha34727。權重轉為 MLX 量化格式，並移除繁體中文選字用不到的詞表列。
 https://huggingface.co/alpha34727/Qwen3.5-0.8B-TW-IME
 原始授權與資料來源位於 qwen35-tw-ime-08-raw/LICENSE、qwen35-tw-ime-08-raw/sources.json。
 
-Zhiyi Pumpkin E88M 的 slim ONNX 分類模型，zhiyi-ime，ab3a055cfc9cb94c99dbda471182556a12e2fc75。
-https://huggingface.co/zhiyi-ime/zhiyi-ml-pumpkin-E88M/tree/ab3a055cfc9cb94c99dbda471182556a12e2fc75
-授權全文位於 pumpkin/LICENSE。
-
-Sloth 注音模型與讀音詞表，Luigi，Apache 2.0。
-https://huggingface.co/Luigi/slothlm-e-12m-zhuyin
-https://huggingface.co/Luigi/sloth-ime-models/tree/e7d13c9c451dc01ab9546be53c574f4dbe0fdd54
-ONNX 來源版本及摘要位於 sloth-onnx/download-evidence.json。
-
-g2pW v2，YC-Chen，fb4784f7dce8466a53dd4f3552f5a4c5b657b90c。
-https://huggingface.co/YC-Chen/g2pW/tree/fb4784f7dce8466a53dd4f3552f5a4c5b657b90c
-BERT 中文 tokenizer 詞表，Google，8f23c25b06e129b6c986331a13d8d025a92cf0ea。
+讀音語境模型 syllable-context，由 Google BERT Base Chinese 加上讀音輸入後，以繁體中文語料微調，並量化為 4 位元。
 https://huggingface.co/google-bert/bert-base-chinese/tree/8f23c25b06e129b6c986331a13d8d025a92cf0ea
+字表沿用原模型。來源、變更及 Apache License 2.0 資訊見 syllable-context/NOTICE.txt。
 
-Unihan 17.0.0 異體表，Copyright © 1991–2025 Unicode, Inc.，Unicode License v3。
-https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
-https://www.unicode.org/license.txt
-
-注音與拼音對照來自小麥注音，MIT。授權位於 mcbopomofo-reference/LICENSE.txt。
-https://github.com/openvanilla/McBopomofo/tree/34fad8208fade9b6f99fe9961baaeb007c1f1bc4
-
-字元上下文統計使用 agentlans/traditional-chinese 的 ODC Attribution 資料庫。
+讀音語境模型的訓練資料及字元上下文統計使用 agentlans/traditional-chinese 的 ODC Attribution 資料庫。
 https://huggingface.co/datasets/agentlans/traditional-chinese
 https://opendatacommons.org/licenses/by/1-0/
-訓練分片資訊位於 phonetic-training.json。模型包提供衍生詞表及統計資料。
+訓練分片與處理紀錄見 syllable-context/metadata.json。模型包提供衍生權重及統計資料。
 
-詞表與異體對照改編自國家教育研究院資料，沿用 CC BY。
-來源與摘要位於 naer-frequency/sources.json。
-
-本版另含 Google BERT Base Chinese 的 4 位元量化遮罩模型。
-來源、變更及 Apache License 2.0 資訊見 masked-context/NOTICE.txt。
-中文維基百科標題索引由中文維基百科貢獻者提供的資料改作而成，依 CC BY-SA 4.0 提供。
-來源、處理方式及授權連結見 title-context/NOTICE.txt。
-同音字排序參數 homophone-v1 及讀音統計 reading-v1 使用前述 agentlans/traditional-chinese 資料庫。
-來源與處理紀錄見 homophone-v1/metadata.json 和 reading-v1/metadata.json。
+名稱索引 title-context 取自中文維基百科條目標題，依 CC BY-SA 4.0 提供。
+https://creativecommons.org/licenses/by-sa/4.0/
+來源、變更及姓名標示見 title-context/NOTICE.txt。

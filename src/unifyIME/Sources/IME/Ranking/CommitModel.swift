@@ -4,51 +4,80 @@ import Foundation
 struct CommitModelRequest: Encodable, Equatable {
     let left: String
     let readings: [String]
-    let baseline: String
+    /// 每個讀音一格。中文和標點各佔一字，英文詞整段佔一格。
+    let units: [String]
     private let clauses: [Range<Int>]
 
-    private enum CodingKeys: String, CodingKey { case left, readings, baseline, clauses }
+    var baseline: String { units.joined() }
+
+    private enum CodingKeys: String, CodingKey { case left, readings, units = "baseline", clauses }
 
     static func permitsLocks(_ locked: Set<CompositionSegmentKey>) -> Bool {
-        locked.allSatisfy { $0.length == 1 && !SymbolCandidates.values(for: $0.reading).isEmpty }
+        locked.allSatisfy { $0.length == 1 && isFixed($0.reading) }
+    }
+
+    /// 標點、英文詞和語言間的空格沒有注音，模型只能把它們當作前文。
+    private static func isFixed(_ reading: String) -> Bool {
+        !SymbolCandidates.values(for: reading).isEmpty
+            || !reading.isEmpty && reading.utf8.allSatisfy { (32...126).contains($0) }
     }
 
     init?(baseline: String, state: UnifiedCompositionState, left: String) {
         let readings = state.allReadings
         guard state.currentReading.isEmpty, Self.permitsLocks(state.explicitLockedKeys),
-              state.selectedCandidateIndex == 0, (3...96).contains(readings.count),
-              baseline.count == readings.count else {
-            return nil
-        }
+              state.selectedCandidateIndex == 0, (1...96).contains(readings.count) else { return nil }
+        var units: [String] = []
         var clauses: [Range<Int>] = []
         var start = 0
-        for (index, value) in baseline.enumerated() where !value.unicodeScalars.allSatisfy(HanCharacter.contains) {
-            guard SymbolCandidates.values(for: readings[index]).contains(String(value)) else { return nil }
-            if index - start >= 3 { clauses.append(start..<index) }
-            start = index + 1
+        var rest = baseline[...]
+        for (index, reading) in readings.enumerated() {
+            let unit: String
+            if Self.isFixed(reading) {
+                let key = CompositionSegmentKey(start: index, length: 1, reading: reading)
+                unit = state.segmentOverrides[key] ?? reading
+                if start < index { clauses.append(start..<index) }
+                start = index + 1
+            } else {
+                unit = String(rest.prefix(1))
+                guard !unit.isEmpty, unit.unicodeScalars.allSatisfy(HanCharacter.contains) else { return nil }
+            }
+            guard !unit.isEmpty, rest.hasPrefix(unit) else { return nil }
+            rest = rest.dropFirst(unit.count)
+            units.append(unit)
         }
-        if readings.count - start >= 3 { clauses.append(start..<readings.count) }
-        guard !clauses.isEmpty else { return nil }
+        if start < readings.count { clauses.append(start..<readings.count) }
+        guard rest.isEmpty, !clauses.isEmpty else { return nil }
         self.left = String(left.suffix(64))
         self.readings = readings
-        self.baseline = baseline
+        self.units = units
         self.clauses = clauses
     }
 
-    func accepts(_ output: String) -> Bool {
-        guard output.count == readings.count else { return false }
-        return zip(output, baseline).enumerated().allSatisfy { index, pair in
-            if pair.0 == pair.1 { return true }
-            return clauses.contains(where: { $0.contains(index) }) && pair.0.unicodeScalars.allSatisfy(HanCharacter.contains)
+    /// 前幾個讀音對應的字數。模型不改變任何一格的長度。
+    func characterCount(ofReadings count: Int) -> Int {
+        units.prefix(count).reduce(0) { $0 + $1.count }
+    }
+
+    /// 核對模型回覆，並保留個人詞和選字紀錄。回覆動到子句以外的內容時不採用。
+    func accepted(_ output: String) -> String? {
+        var rest = output[...]
+        var result: [String] = []
+        for (index, unit) in units.enumerated() {
+            let value = String(rest.prefix(unit.count))
+            rest = rest.dropFirst(unit.count)
+            guard value == unit || clauses.contains(where: { $0.contains(index) }) && value.count == 1
+                    && value.unicodeScalars.allSatisfy(HanCharacter.contains) else { return nil }
+            result.append(value)
         }
+        guard rest.isEmpty else { return nil }
+        return Self.preservingPreferences(result, baseline: units, readings: readings).joined()
     }
 
     /// 在模型工作佇列核對實際改字處，只保留原組字已命中的個人詞或選字紀錄。
-    static func preservingPreferences(_ output: String, baseline: String, readings: [String]) -> String {
-        guard output != baseline else { return output }
-        let original = Array(baseline)
-        var result = Array(output)
-        guard original.count == readings.count, result.count == readings.count else { return baseline }
+    static func preservingPreferences(_ output: [String], baseline original: [String], readings: [String]) -> [String] {
+        guard output != original else { return output }
+        var result = output
+        guard original.count == readings.count, result.count == readings.count else { return original }
         let changed = original.indices.filter { original[$0] != result[$0] }
         positions: for position in changed {
             for start in max(0, position - 7)...position {
@@ -58,7 +87,7 @@ struct CommitModelRequest: Encodable, Equatable {
                     let entries = PersonalVocabularyStore.entries(reading: key)
                     guard !entries.isEmpty || UserFrequencyStore.hasSelections(languageID: "zh-Hant", reading: key)
                         else { continue }
-                    let surface = String(original[start..<end])
+                    let surface = original[start..<end].joined()
                     if entries.contains(where: { $0.priority >= 0 && $0.surface == surface &&
                         $0.syllables.elementsEqual(readings[start..<end]) }) ||
                         UserFrequencyStore.frequency(languageID: "zh-Hant", reading: key, surface: surface) > 0 {
@@ -68,7 +97,7 @@ struct CommitModelRequest: Encodable, Equatable {
                 }
             }
         }
-        return String(result)
+        return result
     }
 }
 
@@ -396,8 +425,7 @@ final class CommitModel {
             try request.write(contentsOf: data)
             guard let line = readLine(milliseconds: 2200) else { throw CocoaError(.fileReadUnknown) }
             let output = try JSONDecoder().decode(Reply.self, from: line).text
-            guard let output, query.accepts(output) else { return nil }
-            return CommitModelRequest.preservingPreferences(output, baseline: query.baseline, readings: query.readings)
+            return output.flatMap(query.accepted)
         }
 
         private func readLine(milliseconds: Int) -> Data? {
