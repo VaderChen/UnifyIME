@@ -209,11 +209,14 @@ enum ReleaseUpdater {
             }
         }
 #if arch(arm64)
-        let architecture = "arm64"
+        let architecture = NSBundleExecutableArchitectureARM64
 #else
-        let architecture = "x86_64"
+        let architecture = NSBundleExecutableArchitectureX86_64
 #endif
-        _ = try run("/usr/bin/lipo", [payload.appendingPathComponent("Contents/MacOS/UnifyIME").path, "-verify_arch", architecture])
+        // lipo 只有安裝 Xcode 開發工具的 Mac 才能執行，改由系統讀取執行檔架構。
+        guard bundle.executableArchitectures?.contains(NSNumber(value: architecture)) == true else {
+            throw failure("新版不支援這台 Mac 的處理器架構，已停止安裝。")
+        }
         _ = try run("/usr/bin/hdiutil", ["detach", mount.path])
         mounted = false
         try fm.removeItem(at: image)
