@@ -27,7 +27,7 @@
 
 ## 安裝與啟用
 
-最新版 **1.26.1225 build 0733** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **17.5 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1225-build-0733/UnifyIME-1.26.1225-build-0733-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1225-build-0733)
+最新版 **1.26.1225 build 0834** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **17.5 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1225-build-0834/UnifyIME-1.26.1225-build-0834-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1225-build-0834)
 
 1. 開啟下載的 DMG。
 2. 雙擊帶有全一輸入法圖示的 **「安裝全一輸入法」**，程式會自動安裝並啟動輸入法。
@@ -36,7 +36,7 @@
 
 安裝位置為 `~/Library/Input Methods/全一輸入法.app`，只安裝到目前使用者，不需要管理員密碼。若輸入來源清單尚未出現全一輸入法，請登出後重新登入。
 
-可在偏好設定的「關於」頁按「版本更新」，檢查 GitHub 最新正式 Release。若有新版，確認版本資訊並按「下載並安裝」後，程式會下載符合目前架構的 DMG，顯示下載進度百分比與已下載大小，完成驗證後自動安裝並重新載入輸入法，成功後自動關閉安裝視窗，不再要求開啟鍵盤設定；選擇「稍後」不會下載或安裝。沒有新版、網路失敗或缺少相符安裝檔時，介面會顯示狀態。下載完成後會切換為驗證與準備安裝狀態；確認及錯誤對話框顯示全一輸入法圖示。若舊版內建更新失敗，可從 Releases 手動下載 DMG 安裝新版。
+可在偏好設定的「關於」頁按「版本更新」，檢查 GitHub 最新正式 Release。若有新版，確認版本資訊並按「下載並安裝」後，程式會下載符合目前架構的 DMG，顯示下載進度百分比與已下載大小，完成驗證後自動安裝並重新載入輸入法，成功後自動關閉安裝視窗，不再要求開啟鍵盤設定；選擇「稍後」不會下載或安裝。沒有新版、網路失敗或缺少相符安裝檔時，介面會顯示狀態。下載完成後會切換為驗證與準備安裝狀態；確認及錯誤對話框顯示全一輸入法圖示。若出現「更新檔驗證或準備失敗（lipo）」，請手動下載 DMG 安裝一次。build 0733 及更早版本的更新程式需要 Xcode 開發工具，在沒有安裝的 Mac 上無法完成更新。
 
 也可手動執行新版 DMG 內的同一個安裝程式。安裝程式會先備份舊版，完成後重新載入輸入法；安裝失敗時嘗試還原。個人詞頻與偏好設定會保留。
 
@@ -48,7 +48,7 @@
 
 安裝視窗顯示下載階段、已下載大小和百分比，並提供取消操作。下載期間仍可使用規則排序。安裝驗證後，可從選單開關 **「使用本機 AI 輔助選字」**，排序與讀音校正在 Mac 上離線執行。
 
-要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1225-build-0733)
+要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1225-build-0834)
 
 ```sh
 "$HOME/Library/Input Methods/全一輸入法.app/Contents/MacOS/UnifyIME" \
@@ -180,6 +180,12 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 可用 `--arch=arm64` 或 `--arch=x86_64` 指定架構，`--no-build` 使用 `dist` 中既有的 app。其餘參數請執行 `zsh pack.command --help`。設定 `UNIFYIME_SKIP_NOTARIZE=1` 只會產生檔名標示 `LOCAL-ONLY` 的本機用途版本。
 
 ## 最近修正與驗證
+
+### 1.26.1225 build 0834
+
+修正沒有安裝 Xcode 開發工具的 Mac 無法使用「版本更新」的問題，錯誤訊息為「更新檔驗證或準備失敗（lipo）」。更新程式改由系統讀取新版的處理器架構，不再使用開發工具。
+
+舊版的更新程式本身有這個問題。受影響的 Mac 需要手動下載 DMG 安裝一次，個人詞頻與偏好設定會保留。選字功能和 AI 權重與 build 0733 相同，已安裝 0733 權重時不必重新下載。
 
 ### 1.26.1225 build 0733
 
