@@ -12,6 +12,7 @@ private enum EnglishLexiconStore {
     private struct Index {
         let entries: [EnglishLexiconEntry]
         let bySpelling: [Int]
+        let longestSpelling: Int
 
         func lowerBound(_ key: String) -> Int {
             var low = 0
@@ -67,7 +68,8 @@ private enum EnglishLexiconStore {
         }
         // 穩定排序讓同一拼字的多個詞形保有原先的權重和大小寫順位。
         let bySpelling = loadedEntries.indices.sorted { loadedEntries[$0].normalized < loadedEntries[$1].normalized }
-        return Index(entries: loadedEntries, bySpelling: bySpelling)
+        return Index(entries: loadedEntries, bySpelling: bySpelling,
+                     longestSpelling: loadedEntries.reduce(0) { max($0, $1.normalized.utf8.count) })
     }
 
     static func exactCandidates(for normalized: String) -> LazyMapSequence<ArraySlice<Int>, EnglishLexiconEntry> {
@@ -94,6 +96,8 @@ private enum EnglishLexiconStore {
     }
 
     static func canExtend(prefix normalized: String) -> Bool {
+        // 中文按鍵常組成很長的字母串。比所有詞都長就不必查。
+        guard normalized.utf8.count < index.longestSpelling else { return false }
         let start = index.endOfExact(normalized, from: index.lowerBound(normalized))
         return start < index.bySpelling.count && index.entries[index.bySpelling[start]].normalized.hasPrefix(normalized)
     }
@@ -143,7 +147,7 @@ private enum MixedEnglishUsage {
         let frequencies: [String: [String]]
     }
     private struct Index {
-        var weights: [String: Int] = [:]
+        var frequencies: [String: Int] = [:]
         var prefixes: Set<String> = []
     }
     private static let index: Index = {
@@ -153,10 +157,8 @@ private enum MixedEnglishUsage {
               let source = try? JSONDecoder().decode(Source.self, from: data), source.format == 1 else { return result }
         for (key, words) in source.frequencies {
             guard let frequency = Int(key) else { continue }
-            // 詞頻以每十億詞的次數取常用對數。沿用既有混打邊界分數的權重尺度。
-            let weight = max(180, min(600, frequency + 180))
             for word in words {
-                result.weights[word] = weight
+                result.frequencies[word] = frequency
                 var prefix = word
                 // 已見過的前綴也已建好所有較短前綴，可在此停止。
                 while prefix.utf8.count > 1 {
@@ -168,8 +170,32 @@ private enum MixedEnglishUsage {
         return result
     }()
 
-    static func weight(for normalized: String) -> Int? { index.weights[normalized] }
+    /// 每十億詞出現次數的常用對數，乘以 100。
+    static func frequency(for normalized: String) -> Int? { index.frequencies[normalized] }
+    /// 沿用既有混打邊界分數的權重尺度。
+    static func weight(for normalized: String) -> Int? {
+        frequency(for: normalized).map { max(180, min(600, $0 + 180)) }
+    }
     static func canExtend(_ normalized: String) -> Bool { index.prefixes.contains(normalized) }
+}
+
+/// 繁體中文文章裡夾用的英文詞，以出現的文章數計算。
+private enum MixedEnglishContext {
+    private static let index: (documents: [String: Int], total: Double) = {
+        guard let url = EnglishLexiconStore.resourceURL(named: "mixed_english_context", ext: "tsv"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return ([:], 1) }
+        var documents: [String: Int] = [:]
+        for line in text.utf8.split(separator: 10) {
+            guard let tab = line.firstIndex(of: 9),
+                  let count = Int(String(decoding: line[line.index(after: tab)...], as: UTF8.self)) else { continue }
+            documents[String(decoding: line[..<tab], as: UTF8.self)] = count
+        }
+        return (documents, Double(max(1, documents.values.reduce(0, +))))
+    }()
+
+    static func logProbability(for word: String) -> Double? {
+        index.documents[word].map { log(Double($0) / index.total) }
+    }
 }
 
 private func normalizeEnglishToken(_ token: String) -> String {
@@ -244,6 +270,12 @@ struct EnglishIMEEngine: CompositionLanguageBehavior {
         return canonicalWeight.map { usage > $0 } == true ? token : canonical
     }
 
+    /// 只差大小寫、空格或標點時視為同一個拼字，例如 featureflag 和 feature flag。
+    static func hasSameLetters(_ lhs: String, _ rhs: String) -> Bool {
+        func letters(_ text: String) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        return letters(lhs) == letters(rhs)
+    }
+
     static func mixedEnglishEvidence(for token: String) -> (surface: String, weight: Int)? {
         let normalized = normalizeEnglishToken(token)
         guard !normalized.isEmpty else { return nil }
@@ -261,6 +293,18 @@ struct EnglishIMEEngine: CompositionLanguageBehavior {
         let normalized = normalizeEnglishToken(token)
         guard !normalized.isEmpty else { return false }
         return EnglishLexiconStore.canExtend(prefix: normalized) || MixedEnglishUsage.canExtend(normalized)
+    }
+
+    /// 小寫英文字串在中英混打中的自然對數機率。繁中文章常用的英文詞比一般英文詞頻更可靠。
+    /// 四個字母以上、只收錄在英文詞庫的詞視為罕用詞。
+    static func mixedLogProbability(for token: String) -> Double? {
+        let general = MixedEnglishUsage.frequency(for: token).map { (Double($0) / 100 - 9) * log(10) - 1.4 }
+        if let context = MixedEnglishContext.logProbability(for: token) { return max(context - 0.7, general ?? context - 0.7) }
+        if let general { return general }
+        let isRareWord = token.utf8.count >= 4 && EnglishLexiconStore.exactCandidates(for: token).contains {
+            $0.surface.caseInsensitiveCompare(token) == .orderedSame
+        }
+        return isRareWord ? -8 * log(10) - 1.4 : nil
     }
 
     static func mixedEnglishSupportsShortToken(_ token: String) -> Bool {

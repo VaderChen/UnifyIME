@@ -192,24 +192,13 @@ extension SessionCtl {
         overrideCharacterMap: overrideCharacterMap,
         ranker: candidateRanker
     )
-    static let toneMarks = CharacterSet(charactersIn: "ˇˋˊ˙")
-    static let initials = CharacterSet(charactersIn: "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ")
-    static let syllableStarters = CharacterSet(charactersIn: "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ")
-    static let medialSet = Set(["ㄧ", "ㄨ", "ㄩ"])
-    static let finalSet = Set(["ㄚ", "ㄛ", "ㄜ", "ㄝ", "ㄞ", "ㄟ", "ㄠ", "ㄡ", "ㄢ", "ㄣ", "ㄤ", "ㄥ", "ㄦ"])
-    static let syllabicInitialSet = Set(["ㄓ", "ㄔ", "ㄕ", "ㄖ", "ㄗ", "ㄘ", "ㄙ"])
     static let rawCommitPrintableSet = CharacterSet(charactersIn: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-*/=.,?!:;()[]{}<>\"'\\`~@#$%^&_")
     static let numericPadAllowedSet = NumericKeypadInput.allowedCharacters
-    static let allowedFinalsAfterMedial: [String: Set<String>] = [
-        "ㄧ": Set(["ㄚ", "ㄛ", "ㄝ", "ㄠ", "ㄡ", "ㄢ", "ㄣ", "ㄤ", "ㄥ"]),
-        "ㄨ": Set(["ㄚ", "ㄛ", "ㄞ", "ㄟ", "ㄢ", "ㄣ", "ㄤ", "ㄥ"]),
-        "ㄩ": Set(["ㄝ", "ㄢ", "ㄣ", "ㄥ"])
-    ]
     static let allowedCandidatePunctuation = CharacterSet(charactersIn: "，。、！？：；（）「」『』《》〈〉—…．·")
 
     static func isToneMarkSymbol(_ symbol: String) -> Bool {
         guard symbol.unicodeScalars.count == 1, let scalar = symbol.unicodeScalars.first else { return false }
-        return toneMarks.contains(scalar)
+        return BopomofoOrderCorrection.isTone(scalar)
     }
 
     static func prewarmLexicon() {
@@ -227,5 +216,7 @@ extension SessionCtl {
         _ = EnglishIMEEngine.canExtendToken("u")
         _ = EnglishIMEEngine.isExactWord("up")
         _ = UnifiedCompositionEngine.mergeSpanCoverages(for: "jup")
+        _ = MixedSegmentation.englishRanges(in: "jup", replacing: [])
+        _ = MixedSegmentation.syllables(in: ["5j94"])
     }
 }

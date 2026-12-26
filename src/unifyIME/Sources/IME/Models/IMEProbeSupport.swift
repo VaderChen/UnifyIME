@@ -284,8 +284,9 @@ final class IMEProbeEngine {
         let output: String
         if CommitModel.isReplay, let model = CommitModel.shared,
            let request = CommitModelRequest(baseline: baseline, state: unifiedState(),
-                                            left: String(committedBuffer.prefix(insertion).suffix(64))) {
+                                            left: String(committedBuffer.prefix(insertion))) {
             output = model.replayAnswer(request)
+            model.noteCommitted(request, output)
         } else {
             output = baseline
         }

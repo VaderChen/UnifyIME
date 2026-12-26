@@ -91,6 +91,7 @@ final class CompositionPanelController: NSWindowController {
     }
 
     func hide() {
-        window?.orderOut(nil)
+        // 每個按鍵都會呼叫。視窗沒有顯示時不必再要求系統隱藏。
+        if window?.isVisible == true { window?.orderOut(nil) }
     }
 }

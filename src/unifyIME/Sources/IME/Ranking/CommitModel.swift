@@ -2,6 +2,9 @@ import Darwin
 import Foundation
 
 struct CommitModelRequest: Encodable, Equatable {
+    /// 送給本機模型的前文字數。同一份文件寫過的人名和術語，之後可沿用相同的寫法。
+    static let leftContextLength = 500
+
     let left: String
     let readings: [String]
     /// 每個讀音一格。中文和標點各佔一字，英文詞整段佔一格。
@@ -47,10 +50,19 @@ struct CommitModelRequest: Encodable, Equatable {
         }
         if start < readings.count { clauses.append(start..<readings.count) }
         guard rest.isEmpty, !clauses.isEmpty else { return nil }
-        self.left = String(left.suffix(64))
+        self.left = String(left.suffix(Self.leftContextLength))
         self.readings = readings
         self.units = units
         self.clauses = clauses
+    }
+
+    /// 把同一組讀音的文字拆成每格一段。
+    func split(_ text: String) -> [String] {
+        var rest = text[...]
+        return units.map { unit in
+            defer { rest = rest.dropFirst(unit.count) }
+            return String(rest.prefix(unit.count))
+        }
     }
 
     /// 前幾個讀音對應的字數。模型不改變任何一格的長度。
@@ -71,6 +83,32 @@ struct CommitModelRequest: Encodable, Equatable {
         }
         guard rest.isEmpty else { return nil }
         return Self.preservingPreferences(result, baseline: units, readings: readings).joined()
+    }
+
+    /// 這次的預測來不及時，把先前較短組字的答案接上目前的原組字。只沿用左文和讀音都沒有改變的
+    /// 開頭部分，也不拆開原組字中跨越交界的詞。
+    func continuing(_ earlier: CommitModelRequest, answer: String,
+                    isWord: (_ surface: String, _ readings: ArraySlice<String>) -> Bool) -> String? {
+        guard earlier.left == left else { return nil }
+        var rest = answer[...]
+        var result: [String] = []
+        for index in 0..<min(units.count, earlier.units.count) {
+            guard readings[index] == earlier.readings[index],
+                  !Self.isFixed(readings[index]) || units[index] == earlier.units[index] else { break }
+            result.append(String(rest.prefix(earlier.units[index].count)))
+            rest = rest.dropFirst(earlier.units[index].count)
+        }
+        let cut = result.count
+        if cut < units.count,
+           let start = (max(0, cut - 3)..<cut).first(where: { start in
+               (cut + 1...min(units.count, start + 4)).contains { end in
+                   isWord(units[start..<end].joined(), readings[start..<end])
+               }
+           }) {
+            result.removeSubrange(start...)
+        }
+        guard !result.isEmpty else { return nil }
+        return accepted((result + units[result.count...]).joined())
     }
 
     /// 在模型工作佇列核對實際改字處，只保留原組字已命中的個人詞或選字紀錄。
@@ -256,6 +294,7 @@ final class CommitModel {
         private let done = DispatchGroup()
         private let lock = NSLock()
         private var result: String?
+        private var early: String?
         private var cancelled = false
 
         init(_ request: CommitModelRequest) {
@@ -265,6 +304,11 @@ final class CommitModel {
 
         func cancel() { lock.withLock { cancelled = true } }
         var isCancelled: Bool { lock.withLock { cancelled } }
+
+        /// 最終結果來不及時使用的初步結果。
+        var draft: String? { lock.withLock { cancelled ? nil : early } }
+
+        func offer(_ text: String?) { lock.withLock { early = text } }
 
         func finish(_ text: String?) {
             lock.withLock { result = cancelled ? nil : text }
@@ -288,6 +332,28 @@ final class CommitModel {
     private let queue = DispatchQueue(label: "com.vader.unifyime.commit-model", qos: .userInitiated)
     private let readinessLock = NSLock()
     private var isReady = false
+    private let latestLock = NSLock()
+    private var latest: (request: CommitModelRequest, answer: String)?
+    /// 上次請求之後送出的文字，隨下一個請求交給工作程序，用來判斷使用者是否省略聲調。
+    private var committed: [Committed] = []
+
+    private struct Committed: Encodable {
+        let readings: [String]
+        let units: [String]
+    }
+
+    private struct Message: Encodable {
+        let request: CommitModelRequest
+        let committed: [Committed]
+        private enum CodingKeys: String, CodingKey { case committed }
+
+        func encode(to encoder: Encoder) throws {
+            try request.encode(to: encoder)
+            guard !committed.isEmpty else { return }
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(committed, forKey: .committed)
+        }
+    }
     // 以下狀態由模型佇列獨占。
     private var worker: Worker?
     private var retryAfter = DispatchTime.now()
@@ -311,7 +377,10 @@ final class CommitModel {
                 return
             }
             do {
-                let reply = try worker.predict(request)
+                let reply = try worker.predict(ticket, message: self.message(for: ticket.request)) {
+                    self.record(ticket.request, $0)
+                }
+                self.record(ticket.request, reply)
                 ticket.finish(reply)
             } catch {
                 self.discardWorker()
@@ -323,15 +392,45 @@ final class CommitModel {
 
     func interactiveAnswer(_ query: CommitModelRequest, prepared: Ticket?, mayWait: Bool) -> String {
         let request = prepared?.request == query ? prepared : nil
-        guard mayWait else { return request?.answer(until: .now()) ?? query.baseline }
+        guard mayWait else { return request?.answer(until: .now()) ?? fallback(query, request) }
         guard readinessLock.withLock({ isReady }) else {
             warmUp()
             return query.baseline
         }
         let ticket = request ?? submit(query)
-        let answer = ticket.answer(until: .now() + .milliseconds(160))
+        let answer = ticket.answer(until: .now() + .milliseconds(160)) ?? fallback(query, ticket)
         ticket.cancel()
-        return answer ?? query.baseline
+        return answer
+    }
+
+    /// 記下實際送出的文字。
+    func noteCommitted(_ request: CommitModelRequest, _ text: String) {
+        latestLock.withLock {
+            committed.append(Committed(readings: request.readings, units: request.split(text)))
+            committed.removeFirst(max(0, committed.count - 8))
+        }
+    }
+
+    private func message(for request: CommitModelRequest) -> Message {
+        latestLock.withLock {
+            defer { committed.removeAll() }
+            return Message(request: request, committed: committed)
+        }
+    }
+
+    private func record(_ request: CommitModelRequest, _ answer: String?) {
+        guard let answer else { return }
+        latestLock.withLock { latest = (request, answer) }
+    }
+
+    /// 最終結果來不及時，依序採用初步結果、先前較短組字的答案和原組字。
+    private func fallback(_ query: CommitModelRequest, _ ticket: Ticket?) -> String {
+        if let draft = ticket?.draft { return draft }
+        guard let earlier = latestLock.withLock({ latest }) else { return query.baseline }
+        let lexicon = SessionCtl.traditionalChineseProvider.lexicon
+        return query.continuing(earlier.request, answer: earlier.answer) { surface, readings in
+            lexicon.compositionCandidates(reading: readings.joined(), syllableCount: readings.count).contains(surface)
+        } ?? query.baseline
     }
 
     func replayAnswer(_ request: CommitModelRequest) -> String {
@@ -371,7 +470,7 @@ final class CommitModel {
     }
 
     private final class Worker {
-        private struct Reply: Decodable { let text: String? }
+        private struct Reply: Decodable { let text: String?; let draft: String? }
 
         private let process = Process()
         private let request: FileHandle
@@ -419,13 +518,27 @@ final class CommitModel {
         func closeInput() { try? request.close() }
         func waitForExit() { process.waitUntilExit() }
 
-        func predict(_ query: CommitModelRequest) throws -> String? {
-            var data = try JSONEncoder().encode(query)
+        /// 先取得初步結果。使用者已改變輸入時，不再要求較慢的最終結果。
+        func predict(_ ticket: Ticket, message: Message, onDraft: (String?) -> Void) throws -> String? {
+            let query = ticket.request
+            var data = try JSONEncoder().encode(message)
             data.append(10)
+            var answer = try exchange(data)
+            if let draft = answer.draft {
+                let accepted = query.accepted(draft)
+                ticket.offer(accepted)
+                onDraft(accepted)
+                guard !ticket.isCancelled else { return nil }
+                answer = try exchange(Data("rank\n".utf8))
+            }
+            return answer.text.flatMap(query.accepted)
+        }
+
+        private func exchange(_ data: Data) throws -> Reply {
             try request.write(contentsOf: data)
-            guard let line = readLine(milliseconds: 2200) else { throw CocoaError(.fileReadUnknown) }
-            let output = try JSONDecoder().decode(Reply.self, from: line).text
-            return output.flatMap(query.accepted)
+            // 使用者不會等這麼久。這個期限只用來找出卡住的程序。電腦忙碌時若太早關閉，重新載入期間反而沒有 AI 可用。
+            guard let line = readLine(milliseconds: 10_000) else { throw CocoaError(.fileReadUnknown) }
+            return try JSONDecoder().decode(Reply.self, from: line)
         }
 
         private func readLine(milliseconds: Int) -> Data? {

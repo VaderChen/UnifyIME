@@ -1,12 +1,17 @@
 """依整句讀音和前後文字，計算每個音節合法漢字的機率。"""
+import math
+
 import mlx.core as mx
 from mlx.nn import gelu
 import numpy as np
 
+from language import Pace
+
 CLS, SEP, MASK, UNKNOWN = 101, 102, 103, 100
 LEFT = 24
 FLOOR = -9.0
-PACE = 2  # 每算完幾層就釋放中間結果
+TINY = 1e-12
+PACE = 1  # 每幾層送出一次運算
 
 
 class Encoder:
@@ -32,6 +37,7 @@ class Encoder:
         batch, width = ids.shape
         sound = self.embed('readings', readings) * (readings > 0)[..., None]
         x = self.norm('embed', self.embed('words', ids) + self.w['positions'][:width] + sound)
+        pace = Pace(PACE)
         for layer in range(12):
             name = f'{layer}.'
             qkv = self.linear(name+'qkv', x).reshape(batch, width, 3, 12, 64)
@@ -43,8 +49,7 @@ class Encoder:
                 x, attn = x[rows, columns], attn[rows, columns]
             x = self.norm(name+'attn_norm', x + self.linear(name+'attn', attn))
             x = self.norm(name+'out_norm', x + self.linear(name+'out', gelu(self.linear(name+'ff', x))))
-            if layer % PACE == PACE - 1:
-                mx.eval(x)
+            pace(layer + 1, x)
         x = self.norm('mlm_norm', gelu(self.linear('mlm', x)))
         return self.linear('words', x).astype(mx.float32)
 
@@ -106,14 +111,24 @@ class SyllableContext:
         answers = iter(self.infer(left, readings, [text], [free])[0])
         return [{fixed[i]: 0.0} if i in fixed else next(answers) for i in range(len(readings))]
 
-    def review(self, left, readings, words, fixed=()):
-        """對每個候選傳回兩種總分：逐字遮住第一個候選後的預測，以及看得見整個候選時的預測。"""
+    def look(self, left, readings, words, free):
+        """看得見整個候選時，各候選在 free 各位置的預測。"""
+        return self.infer(left, readings, words, [free] * len(words)) if words and free else [[]] * len(words)
+
+    def visible(self, left, readings, words, fixed=(), seen=None):
+        """看得見整個候選時的預測總分。seen 為已算過的候選及其預測。"""
         free = [i for i in range(len(readings)) if i not in fixed]
-        masked = [[None if i == j else char for j, char in enumerate(words[0])] for i in free]
-        results = self.infer(left, readings, [*masked, *words], [[i] for i in free] + [free] * len(words))
-        hidden = [row for row, in results[:len(free)]]
-        return ([total(hidden, [word[i] for i in free]) for word in words],
-                [total(rows, [word[i] for i in free]) for rows, word in zip(results[len(free):], words)])
+        rows = dict(seen or {})
+        unseen = [word for word in words if word not in rows]
+        rows.update(zip(unseen, self.look(left, readings, unseen, free)))
+        return [total(rows[word], [word[i] for i in free]) for word in words]
+
+
+def average(distributions):
+    """合併多個候選在各位置的預測機率。"""
+    count = len(distributions)
+    return [{char: math.log(sum(math.exp(row[char]) for row in rows) / count + TINY) for char in rows[0]}
+            for rows in zip(*distributions)]
 
 
 def total(rows, text):

@@ -4,7 +4,23 @@ import mlx.core as mx
 from causal_model import ArraysCache, KVCache, create_attention_mask, create_ssm_mask, make_prompt_cache
 
 PROMPT = '以下是一段台灣繁體中文的文字：\n'
-PACE = 2  # 每算完幾層就釋放中間結果
+PACE = 1  # 每幾層送出一次運算
+
+
+class Pace:
+    """連續送出運算，但最多只讓兩段同時存在。GPU 不必等待下一段，中間結果也能及早釋放。"""
+
+    def __init__(self, layers):
+        self.layers = layers
+        self.previous = None
+
+    def __call__(self, index, value):
+        if index % self.layers:
+            return
+        mx.async_eval(value)
+        if self.previous is not None:
+            mx.eval(self.previous)
+        self.previous = value
 
 
 def select_cache_rows(cache, indices):
@@ -70,11 +86,11 @@ class SentenceModel:
     def forward(self, ids, cache):
         """與原模型的前向計算相同，但分段執行，不讓各層的中間結果和狀態複本同時存在。"""
         hidden = self.core.embed_tokens(mx.array(ids))
+        pace = Pace(PACE)
         for index, (layer, entry) in enumerate(zip(self.core.layers, cache), 1):
             create_mask = create_ssm_mask if getattr(layer, 'is_linear', False) else create_attention_mask
             hidden = layer(hidden, mask=create_mask(hidden, entry), cache=entry)
-            if index % PACE == 0:
-                mx.eval(hidden)
+            pace(index, hidden)
         return self.core.norm(hidden)
 
     def prefill(self, ids, cache=None):

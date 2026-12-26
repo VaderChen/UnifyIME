@@ -36,6 +36,70 @@ enum MixedCompositionResolver {
                 primaryState: primaryState)
         }
         let window = sourceWindow(state: primaryState, rawBuffer: rawBuffer, behavior: primaryBehavior)
+        let resolution = resolveLanguages(rawBuffer: rawBuffer, primaryTargetID: primaryTargetID,
+            primaryLanguageID: primaryLanguageID, primaryBehavior: primaryBehavior, primaryState: primaryState,
+            primarySegments: primarySegments, window: window)
+        return resolveSyllables(resolution, rawBuffer: rawBuffer, primaryTargetID: primaryTargetID, window: window)
+    }
+
+    /// 語言範圍決定後，再檢查每段中文的音節切分。
+    private static func resolveSyllables(_ resolution: MixedCompositionResolution, rawBuffer: String,
+        primaryTargetID: String,
+        window: (state: UnifiedCompositionState, range: Range<Int>, rawStart: Int)?) -> MixedCompositionResolution {
+        guard let window, !window.state.explicitLockedKeys.contains(where: {
+            $0.start < window.range.upperBound && window.range.lowerBound < $0.start + $0.length
+        }) else { return resolution }
+        var state = resolution.materializedState ?? window.state
+        let start = window.range.lowerBound
+        let end = resolution.materializedState == nil ? window.range.upperBound : state.currentCompositionCursorIndex()
+        let readings = state.allReadings
+        let inputs = state.sourceInputs
+        guard end <= inputs.count else { return resolution }
+        /// 英文詞、語言間的空格，以及注音順序更正過的音節維持原狀。
+        func isChinese(_ index: Int) -> Bool {
+            !state.protectedKeys.contains(CompositionSegmentKey(start: index, length: 1, reading: readings[index]))
+                && SessionCtl.mapKeySequence(inputs[index].trimmingCharacters(in: .whitespaces)) == readings[index]
+        }
+        var changes: [(range: Range<Int>, inputs: [String])] = []
+        var first = start
+        for index in start...end where index == end || !isChinese(index) {
+            if first < index, let split = MixedSegmentation.syllables(in: Array(inputs[first..<index])) {
+                changes.append((first..<index, split))
+            }
+            first = index + 1
+        }
+        guard !changes.isEmpty else { return resolution }
+        state.readings = readings
+        state.trailingReadings = []
+        var cursor = end
+        // 由後往前更換，前面的位置不受影響。
+        for change in changes.reversed() {
+            let updated = change.inputs.map { SessionCtl.mapKeySequence($0.trimmingCharacters(in: .whitespaces)) ?? "" }
+            state.rebaseOverrides(replacing: change.range, insertedCount: updated.count, insertedRawInputs: change.inputs)
+            state.readings.replaceSubrange(change.range, with: updated)
+            cursor += updated.count - change.range.count
+        }
+        state.compositionCursorIndex = cursor
+        state.rawReadingSymbols = SessionCtl.readingSymbols(state.readings)
+        guard resolution.materializedState == nil else {
+            return MixedCompositionResolution(analysis: resolution.analysis, materializedState: state)
+        }
+        let merge = RawSpanMergeResult(coverages: [RawSpanCoverage(targetID: primaryTargetID, start: 0,
+            end: rawBuffer.count, text: rawBuffer, score: 100_000)], mergedText: rawBuffer,
+            coveredRawLength: rawBuffer.count, fullCoverage: true)
+        return MixedCompositionResolution(analysis: MixedMergeAnalysis(merge: merge,
+            detectedEnglishCandidates: resolution.analysis.detectedEnglishCandidates), materializedState: state)
+    }
+
+    private static func resolveLanguages(
+        rawBuffer: String,
+        primaryTargetID: String,
+        primaryLanguageID: String,
+        primaryBehavior: CompositionLanguageBehavior,
+        primaryState: UnifiedCompositionState,
+        primarySegments: [ComposedSegment],
+        window: (state: UnifiedCompositionState, range: Range<Int>, rawStart: Int)?
+    ) -> MixedCompositionResolution {
         // 獨立查詢沿用英文正式名稱。跨語言片段則使用實際輸入的拼字。
         let exactFullEnglishCandidate = EnglishIMEEngine.exactSurfaceCandidates(for: rawBuffer).first
             ?? (rawBuffer.count >= 4 ? EnglishIMEEngine.mixedEnglishEvidence(for: rawBuffer)?.surface : nil)
@@ -177,12 +241,16 @@ enum MixedCompositionResolver {
             analysis = MixedMergeAnalysis(merge: analysis.merge,
                 detectedEnglishCandidates: analysis.detectedEnglishCandidates + [(0, rawBuffer.count, englishText)])
         }
+        let resegmented = !prefersWholeEnglishSpan
+            && resegment(&analysis, rawBuffer: rawBuffer, primaryTargetID: primaryTargetID, window: window)
         storeIncrementalAnalysis(analysis, for: rawBuffer)
 
         // 尚待聲調的合法音節不能因第一聲沒有字，就被當作英文原鍵串送入正文。
         // 僅保護沒有英文詞依據的待完成尾端；完整英文與既有英文前綴照常辨識。
+        // 尾端已判為中文時不受影響，前面的英文仍要套用。
         let pendingRaw = primaryState.pendingRawInput
         if !pendingReading.isEmpty, !hasExactPendingChinese,
+           analysis.merge.coverages.last?.targetID != primaryTargetID,
            BopomofoOrderCorrection.normalize(pendingReading) != nil,
            !pendingRaw.isEmpty, rawBuffer.hasSuffix(pendingRaw),
            EnglishIMEEngine.mixedEnglishEvidence(for: pendingRaw) == nil,
@@ -192,7 +260,7 @@ enum MixedCompositionResolver {
 
         let merge = analysis.merge
         let usesSecondaryTarget = merge.coverages.contains { $0.targetID != primaryTargetID }
-        let recoveredChinese = !protectedPhoneticCoverages.isEmpty && primaryState.automaticLockedKeys.contains {
+        let recoveredChinese = (resegmented || !protectedPhoneticCoverages.isEmpty) && primaryState.automaticLockedKeys.contains {
             primaryState.segmentOverrides[$0]?.unicodeScalars.contains(where: {
                 $0.isASCII && CharacterSet.letters.contains($0)
             }) == true
@@ -233,6 +301,39 @@ enum MixedCompositionResolver {
         state.compositionCursorIndex = window.range.lowerBound + replacement.readings.count
         state.rawReadingSymbols = state.readings.joined().map(String.init)
         return MixedCompositionResolution(analysis: analysis, materializedState: state)
+    }
+
+    /// 逐段判斷只看英文詞附近。再以整串按鍵的中英詞頻檢查一次，明顯較合理時才更換英文範圍。
+    private static func resegment(_ analysis: inout MixedMergeAnalysis, rawBuffer: String, primaryTargetID: String,
+        window: (state: UnifiedCompositionState, range: Range<Int>, rawStart: Int)?) -> Bool {
+        guard let window, let englishTargetID = CompositionLanguageRegistry.targets.first(where: { $0.id == "english-ime" })?.id,
+              // 注音順序更正過的音節無法直接對照按鍵。
+              zip(window.state.sourceInputs[window.range], window.state.allReadings[window.range]).allSatisfy({ raw, reading in
+                  SessionCtl.mapKeySequence(raw.trimmingCharacters(in: .whitespaces)) == reading
+              }) else { return false }
+        // 有一段中文無法組成時，逐段判斷的結果不會採用，實際上等於整串當成中文。
+        let current = analysis.merge.fullCoverage
+            ? analysis.merge.coverages.filter { $0.targetID == englishTargetID }.map { $0.start..<$0.end } : []
+        guard let ranges = MixedSegmentation.englishRanges(in: rawBuffer, replacing: current) else { return false }
+        let characters = Array(rawBuffer)
+        var coverages: [RawSpanCoverage] = []
+        var cursor = 0
+        func append(_ range: Range<Int>, _ targetID: String, _ text: String) {
+            guard !range.isEmpty else { return }
+            coverages.append(RawSpanCoverage(targetID: targetID, start: range.lowerBound, end: range.upperBound,
+                text: text, score: 100_000 + Double(range.count * 100)))
+        }
+        for range in ranges {
+            append(cursor..<range.lowerBound, primaryTargetID, String(characters[cursor..<range.lowerBound]))
+            let token = String(characters[range])
+            append(range, englishTargetID, EnglishIMEEngine.mixedEnglishEvidence(for: token)?.surface ?? token)
+            cursor = range.upperBound
+        }
+        append(cursor..<characters.count, primaryTargetID, String(characters[cursor...]))
+        analysis = MixedMergeAnalysis(merge: RawSpanMergeResult(coverages: coverages,
+            mergedText: coverages.map(\.text).joined(), coveredRawLength: characters.count, fullCoverage: true),
+            detectedEnglishCandidates: analysis.detectedEnglishCandidates)
+        return true
     }
 
     /// 長組字仍逐段使用相同解析器。每段最多 120 鍵，優先在音節結束處
@@ -489,33 +590,29 @@ enum MixedCompositionResolver {
         return result
     }
 
+    private static func isLetterKey(_ byte: UInt8) -> Bool {
+        (97...122).contains(byte) || (65...90).contains(byte)
+    }
+
     /// Keeps an unfinished English word intact after the user has already
     /// typed a trustworthy English prefix. For example, `everyb` remains one
     /// provisional span because `every` is exact and the whole token can still
     /// extend to `everybody`, instead of becoming `every` + a Chinese `b` span.
     private static func isStableWholeEnglishPrefix(_ rawBuffer: String) -> Bool {
-        let characters = Array(rawBuffer)
-        guard characters.count >= 4,
-              rawBuffer.unicodeScalars.allSatisfy({
-                  $0.isASCII && CharacterSet.letters.contains($0)
-              })
-        else {
-            return false
-        }
+        let bytes = rawBuffer.utf8
+        guard bytes.count >= 4, bytes.allSatisfy(isLetterKey) else { return false }
 
-        for end in stride(from: characters.count - 1, through: 3, by: -1) {
-            let prefix = String(characters.prefix(end))
-            guard EnglishIMEEngine.isExactWord(prefix) else { continue }
-            if EnglishIMEEngine.canExtendToken(rawBuffer) {
-                return true
+        // 完整英文詞之後的字母多半不是另一個詞的開頭。先查後段，再查前段是否為完整的詞。
+        let extends = EnglishIMEEngine.canExtendToken(rawBuffer)
+        for length in 1...(bytes.count - 3) {
+            let end = bytes.index(bytes.endIndex, offsetBy: -length)
+            if !extends {
+                let suffix = String(rawBuffer[end...])
+                guard EnglishIMEEngine.canExtendToken(suffix),
+                      !EnglishIMEEngine.isExactWord(suffix),
+                      EnglishIMEEngine.mixedEnglishEvidence(for: suffix) == nil else { continue }
             }
-            let suffix = String(characters.suffix(from: end))
-            if !suffix.isEmpty,
-               !EnglishIMEEngine.isExactWord(suffix),
-               EnglishIMEEngine.mixedEnglishEvidence(for: suffix) == nil,
-               EnglishIMEEngine.canExtendToken(suffix) {
-                return true
-            }
+            if EnglishIMEEngine.isExactWord(String(rawBuffer[..<end])) { return true }
         }
         return false
     }
@@ -750,11 +847,7 @@ enum MixedCompositionResolver {
     ) -> (match: EnglishMatch?, canContinue: Bool)? {
         guard start >= 0, end <= characters.count, end - start >= 2 else { return nil }
         let token = String(characters[start..<end])
-        guard token.unicodeScalars.allSatisfy({
-            $0.isASCII && CharacterSet.letters.contains($0)
-        }) else {
-            return nil
-        }
+        guard token.utf8.allSatisfy(isLetterKey) else { return nil }
         let exact = (end - start >= 4 || EnglishIMEEngine.mixedEnglishSupportsShortToken(token))
             ? EnglishIMEEngine.mixedEnglishEvidence(for: token) : nil
         let isStablePrefix = exact == nil
@@ -841,10 +934,14 @@ enum MixedCompositionResolver {
 
             if coverage.targetID != primaryTargetID {
                 let index = readings.count
-                readings.append(coverage.text)
-                sourceInputs.append(String(chars[coverage.start..<coverage.end]))
-                let key = CompositionSegmentKey(start: index, length: 1, reading: coverage.text)
-                overrides[key] = coverage.text
+                let typed = String(chars[coverage.start..<coverage.end])
+                // 別名可能是另一個名稱。句子裡保留使用者打的字，正式名稱仍列在候選窗。
+                let text = merge.coverages.count == 1 || EnglishIMEEngine.hasSameLetters(typed, coverage.text)
+                    ? coverage.text : typed
+                readings.append(text)
+                sourceInputs.append(typed)
+                let key = CompositionSegmentKey(start: index, length: 1, reading: text)
+                overrides[key] = text
                 lockedKeys.insert(key)
                 continue
             }

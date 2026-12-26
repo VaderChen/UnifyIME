@@ -118,6 +118,8 @@ final class SessionCtl: IMKInputController, CandidateSelectionHandler {
     var lastCompositionKeyTime: DispatchTime?
     var pendingModelPreview: DispatchWorkItem?
     var preparedCommitModel: CommitModel.Ticket?
+    var preparedReadingCount = 0
+    var recentText = RecentText()
     var cachedRawInputBuffer: String?
     var compositionUndoStack: [CompositionUndoSnapshot] = []
     var rawInputBuffer: String {

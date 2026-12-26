@@ -17,6 +17,26 @@ MISSING = -7.0  # 後驗未列出的字
 PREFIX_MASKS = (0xffff, 0xffffffff, HISTORY)
 HAN = re.compile(r'[\u3400-\u9fff]+')
 TONES = 'ˊˇˋ˙'
+TONE_SET = frozenset(TONES)
+ANY = '?'  # 接在音節之後，代表聲調未知
+
+
+def matches(pattern, reading):
+    """pattern 中的 ANY 代表該處可以有任何聲調或沒有聲調。"""
+    position = 0
+    for symbol in pattern:
+        if symbol == ANY:
+            position += reading[position:position + 1] in TONE_SET
+        elif reading[position:position + 1] == symbol:
+            position += 1
+        else:
+            return False
+    return position == len(reading)
+
+
+def loosen(reading):
+    """沒打聲調的音節可能是第一聲，也可能是省略了聲調。"""
+    return reading if reading[-1] in TONES else reading + ANY
 
 
 class Lexicon:
@@ -26,10 +46,16 @@ class Lexicon:
         self.data = b''.join((resources / f'{name}.tsv').read_bytes().rstrip(b'\n') + b'\n'
                              for name in ('phrase_map', 'common_map'))
         self.singles = {}
-        entries = np.fromiter(self._offsets(), dtype=[('hash', np.int64), ('offset', np.uint32)])
-        order = np.argsort(entries['hash'], kind='stable')
-        self.hashes = memoryview(entries['hash'][order])
-        self.offsets = memoryview(entries['offset'][order])
+        entries = np.fromiter(self._offsets(), dtype=[('hash', np.int64), ('toneless', np.int64),
+                                                      ('offset', np.uint32)])
+        self.exact, self.toneless = (self._index(entries, name) for name in ('hash', 'toneless'))
+        for reading, words in list(self.singles.items()):
+            self.singles.setdefault(reading.rstrip(TONES) + ANY, set()).update(words)
+
+    @staticmethod
+    def _index(entries, name):
+        order = np.argsort(entries[name], kind='stable')
+        return memoryview(entries[name][order]), memoryview(entries['offset'][order])
 
     def _offsets(self):
         start = 0
@@ -41,23 +67,43 @@ class Lexicon:
                     word = parts[1].decode()
                     if HAN.fullmatch(word):
                         self.singles.setdefault(parts[0].decode(), set()).add(word)
-                yield hash(parts[0]), start
+                yield hash(parts[0]), hash(self._toneless(parts[0])), start
             start = end + 1
+
+    @staticmethod
+    def _toneless(reading):
+        for mark in TONES + ANY:
+            reading = reading.replace(mark.encode(), b'')
+        return reading
 
     @lru_cache(maxsize=4096)
     def _lookup(self, reading):
         encoded = reading.encode()
+        loose = ANY in reading
+        if loose:
+            encoded = self._toneless(encoded)
+        hashes, offsets = self.toneless if loose else self.exact
         key = hash(encoded)
-        start = bisect_left(self.hashes, key)
+        start = bisect_left(hashes, key)
         found = {}
-        for i in range(start, bisect_right(self.hashes, key, start)):
-            offset = self.offsets[i]
+        for i in range(start, bisect_right(hashes, key, start)):
+            offset = offsets[i]
             parts = self.data[offset:self.data.index(b'\n', offset)].split(b'\t')
-            if parts[0] == encoded:
+            if matches(reading, parts[0].decode()) if loose else parts[0] == encoded:
                 word = parts[1].decode()
                 if HAN.fullmatch(word):
                     found.setdefault(word, float(parts[2]) if len(parts) >= 3 else 0.)
         return found
+
+    @lru_cache(maxsize=1024)
+    def ranks(self, reading):
+        """傳回單字在詞庫中的順位。聲調未知時，取各聲調中最前的順位。"""
+        ranks = {}
+        for tone in ('', *TONES) if reading[-1] == ANY else [None]:
+            words = self.get(reading if tone is None else reading[:-1] + tone, {})
+            for rank, word in enumerate(word for word in words if len(word) == 1):
+                ranks[word] = min(rank, ranks.get(word, rank))
+        return ranks
 
     def get(self, reading, default=None):
         return self._lookup(reading) or default
@@ -174,7 +220,7 @@ class TitleIndex:
     @lru_cache(maxsize=4096)
     def entries(self, first):
         """傳回前三個音節相符的名稱。桶內依不含聲調的讀音分組，逐字核對實際讀音。"""
-        key = ' '.join(reading.rstrip(TONES) for reading in first).encode()
+        key = ' '.join(reading.rstrip(TONES + ANY) for reading in first).encode()
         bucket = zlib.crc32(key) % self.buckets
         position, end = (self.start + x for x in struct.unpack_from('<II', self.data, self.HEADER.size + bucket * 4))
         found = []
@@ -246,6 +292,7 @@ def compatible(word, phones, singles):
 
 class LatticePaths:
     """結合詞庫、字元統計及注音後驗，搜尋合法的整句候選。"""
+    MARGIN = 12.0     # 同一段讀音中，比最好的字詞低這麼多分的不再考慮
 
     def __init__(self, context, dictionary, weight, width):
         self.log_probability = context.log_probability
@@ -257,6 +304,9 @@ class LatticePaths:
         """傳回同一段讀音的字詞及詞庫分數，單字另含 extra 內的字。"""
         entries = self.lex.get(''.join(readings[start:end]), {})
         length = end - start
+        if length == 1 and readings[start][-1] == ANY:
+            ranks = self.lex.ranks(readings[start])
+            return {word: -0.8 * math.log1p(ranks.get(word, len(ranks))) for word in {**ranks, **dict.fromkeys(extra)}}
         if length == 1:
             words = dict.fromkeys(word for word in entries if len(word) == 1)
             words.update(dict.fromkeys(extra))
@@ -282,17 +332,27 @@ class LatticePaths:
             if not paths_at_start:
                 continue
             prefixes = nsmallest(self.width, paths_at_start.items(), key=lambda item: (-item[1][0], item[0]))
+            # 字元統計只看前三字，前三字相同的整句共用一次計算。
+            shared = {}
+            for text, (prefix_score, history) in prefixes:
+                shared.setdefault(history, []).append((text, prefix_score))
             for end in range(start + 1, min(start + 8, len(readings)) + 1):
-                for word, prior in self.options(readings, start, end, native, posterior[start]).items():
-                    sound = sum(row.get(char, MISSING) for row, char in zip(posterior[start:end], word))
-                    local = prior + self.weight * sound
-                    for text, (prefix_score, history) in prefixes:
-                        score, history = self.extend(history, word)
-                        score += prefix_score + local
-                        composed = text + word
-                        existing = paths[end].get(composed)
-                        if existing is None or score > existing[0]:
-                            paths[end][composed] = (score, history)
+                reached = paths[end]
+                scored = [(prior + self.weight * sum(row.get(char, MISSING)
+                                                     for row, char in zip(posterior[start:end], word)), word)
+                          for word, prior in self.options(readings, start, end, native, posterior[start]).items()]
+                worst = max(scored)[0] - self.MARGIN if scored else 0
+                for local, word in scored:
+                    if local < worst:
+                        continue
+                    for before, members in shared.items():
+                        gained, history = self.extend(before, word)
+                        for text, prefix_score in members:
+                            score = gained + (prefix_score + local)
+                            composed = text + word
+                            existing = reached.get(composed)
+                            if existing is None or score > existing[0]:
+                                reached[composed] = (score, history)
             paths_at_start.clear()
         final = [(text, value + self.log_probability(history << 16 | BOUNDARY))
                  for text, (value, history) in paths[-1].items()]

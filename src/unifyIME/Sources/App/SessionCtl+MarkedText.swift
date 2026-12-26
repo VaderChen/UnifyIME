@@ -29,7 +29,7 @@ extension SessionCtl {
             lockedDisplayCursorLocation = nil
         }
         let cursorLocation = previewCursor ?? snap.cursorLocation
-        let debugComposing = (text: preview ?? snap.debugText, focus: snap.focusInfo)
+        lazy var debugComposing = (text: preview ?? snap.debugText, focus: snap.focusInfo)
         let marked = NSMutableAttributedString(attributedString: visibleMarkedText(text: visibleText))
         if (candidateMode || basicCandidateWindowRequested), snap.selectedCandidateIndex > 0,
            candidateEntries.indices.contains(snap.selectedCandidateIndex) {
@@ -57,8 +57,8 @@ extension SessionCtl {
         if let anchor {
             lastKnownCandidateAnchor = anchor
         }
-        let primaryDisplayText = displayed.map(\.value).joined()
-        if !candidates.isEmpty {
+        lazy var primaryDisplayText = displayed.map(\.value).joined()
+        if isRuntimeTraceEnabled, !candidates.isEmpty {
             let selectedValue = candidates.indices.contains(selectedCandidateIndex) ? candidates[selectedCandidateIndex] : "nil"
             let focusTrace: String
             if let focus = snap.focusedSegment {
@@ -88,7 +88,7 @@ extension SessionCtl {
                 CandidateCaretOverlayController.shared.hide()
                 let shouldShowBasicCandidates = basicCandidateWindowRequested && !candidates.isEmpty
                 appendFocusedTrace("panel.sync mode=basic selectedIndex=\(selectedCandidateIndex) safeIndex=\(safeIndex) shouldShow=\(shouldShowBasicCandidates) basicRequested=\(basicCandidateWindowRequested) primaryDisplay=\(primaryDisplayText) markedText=\(snap.markedText) candidates=\(candidates.joined(separator: "|"))")
-                publishBasicCandidateView(composing: debugComposing.text, candidateEntries: candidateEntries, selectedIndex: safeIndex, anchor: anchor, isVisible: shouldShowBasicCandidates)
+                publishBasicCandidateView(candidateEntries: candidateEntries, selectedIndex: safeIndex, anchor: anchor, isVisible: shouldShowBasicCandidates)
                 if !shouldShowBasicCandidates {
                     BasicCandidatePanelController.shared.hide()
                 } else {
@@ -230,5 +230,6 @@ extension SessionCtl {
             commitCurrentComposition(client, reason: pendingRawCommitReason)
         }
         input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        recentText.append(text)
     }
 }

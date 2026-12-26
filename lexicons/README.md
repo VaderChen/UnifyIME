@@ -128,3 +128,10 @@ python3 src/unifyIME/scripts/context_usage_smoke.py
 ```sh
 python3 src/englishIME/scripts/build_mixed_english_usage.py large_en.msgpack.gz src/englishIME/Resources/mixed_english_usage.json
 ```
+
+一般英文的詞頻低估了中文文章常用的 AI、GPU 等縮寫。`mixed_english_context.tsv` 另外記錄繁體中文文章裡夾用的英文詞，以及各詞出現在幾篇文章。資料取自 [agentlans/traditional-chinese](https://huggingface.co/datasets/agentlans/traditional-chinese) 的第 8、24 分片，沿用 [ODC Attribution 1.0](https://opendatacommons.org/licenses/by/1-0/)，分片雜湊值見[長句字元條件機率](#長句字元條件機率)。至少出現在三篇文章的詞才收錄。網址、檔名與產品編號中的片段不計，分開寫比合寫常見的詞也不收合寫。
+
+```sh
+python3 src/englishIME/scripts/build_mixed_english_context.py \
+  src/englishIME/Resources/mixed_english_context.tsv tw-8.jsonl.zst tw-24.jsonl.zst
+```

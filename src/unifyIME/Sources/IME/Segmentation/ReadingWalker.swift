@@ -47,7 +47,9 @@ struct ReadingWalker {
                 if length == 1 {
                     let recalled = lexicon.resolveCandidates(for: combined)
                     let segment = ComposedSegment(languageID: languageID, reading: combined,
-                        value: recalled.first ?? combined, start: start, length: 1, rawLength: max(1, combined.count))
+                        value: recalled.first.flatMap { $0 == combined ? nil : $0 }
+                            ?? MixedSegmentation.commonCharacter(forToneless: combined) ?? combined,
+                        start: start, length: 1, rawLength: max(1, combined.count))
                     visit(ScoredEdge(segment: segment, score: -4000.0))
                 }
                 continue

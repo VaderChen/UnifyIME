@@ -13,6 +13,7 @@ extension SessionCtl {
         pendingCommitModelPreparation = nil
         preparedCommitModel?.cancel()
         preparedCommitModel = nil
+        preparedReadingCount = 0
     }
 
     func prepareCommitModel(_ input: IMKTextInput) {
@@ -24,11 +25,16 @@ extension SessionCtl {
               hasComposition else {
             preparedCommitModel?.cancel()
             preparedCommitModel = nil
+            preparedReadingCount = 0
             return
         }
 
+        let count = allReadings.count
+        let syllableCompleted = currentReading.isEmpty && count > preparedReadingCount
+        preparedReadingCount = count
         let lastKey = lastCompositionKeyTime ?? .now()
-        // 等輸入稍停再預測。候選顯示與鍵盤事件照常進行。
+        // 打完一個音節就開始預測，使用者按 Enter 時通常已有結果。音節打到一半、刪除或移動
+        // 游標時，等輸入稍停再預測。兩者都在按鍵處理完之後才執行。
         let preparation = DispatchWorkItem { [weak self, weak input] in
             guard let self, let input else { return }
             self.pendingCommitModelPreparation = nil
@@ -43,7 +49,11 @@ extension SessionCtl {
             self.scheduleModelPreview(input, model: model, lastKey: lastKey)
         }
         pendingCommitModelPreparation = preparation
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(90), execute: preparation)
+        if syllableCompleted {
+            DispatchQueue.main.async(execute: preparation)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(90), execute: preparation)
+        }
     }
 
     private func scheduleModelPreview(_ input: IMKTextInput, model: CommitModel, lastKey: DispatchTime) {
@@ -90,15 +100,18 @@ extension SessionCtl {
               let request = CommitModelRequest(baseline: baseline, state: unifiedState(),
                                                left: commitModelLeftContext(input)) else { return baseline }
         // 系統失焦、修飾鍵與應用程式快捷鍵路徑不等候工作程序。
-        return model.interactiveAnswer(request, prepared: preparedCommitModel, mayWait: waitForModel)
+        let output = model.interactiveAnswer(request, prepared: preparedCommitModel, mayWait: waitForModel)
+        model.noteCommitted(request, output)
+        return output
     }
 
+    /// 游標前的文字。應用程式不提供時，改用輸入法自己送出的文字。
     private func commitModelLeftContext(_ input: IMKTextInput) -> String {
         let marked = input.markedRange()
         let insertion = marked.location == NSNotFound ? input.selectedRange().location : marked.location
-        guard insertion != NSNotFound, insertion > 0 else { return "" }
-        let length = min(64, insertion)
+        guard insertion != NSNotFound, insertion > 0 else { return recentText.context(provided: "") }
+        let length = min(CommitModelRequest.leftContextLength, insertion)
         let range = NSRange(location: insertion - length, length: length)
-        return input.attributedSubstring(from: range)?.string ?? ""
+        return recentText.context(provided: input.attributedSubstring(from: range)?.string ?? "")
     }
 }

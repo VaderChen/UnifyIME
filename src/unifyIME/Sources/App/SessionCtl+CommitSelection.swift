@@ -84,6 +84,7 @@ extension SessionCtl {
         publishIMEState("")
 
         input.insertText(output, replacementRange: replaceRange)
+        recentText.append(output)
         resetSelectionSentenceTracking()
         traceState("commitCurrentComposition.after reason=\(reason)")
     }

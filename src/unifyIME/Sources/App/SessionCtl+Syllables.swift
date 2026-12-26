@@ -7,12 +7,28 @@ import UserNotifications
 extension SessionCtl {
     static func mapKeySequence(_ chars: String) -> String? {
         guard !chars.isEmpty else { return nil }
-        var mapped = ""
-        for character in chars {
-            guard let symbol = bopomofoMap[String(character)] else { return nil }
-            mapped += symbol
+        var mapped = String.UnicodeScalarView()
+        for byte in chars.utf8 {
+            guard let symbol = bopomofoKeys[Int(byte)] else { return nil }
+            mapped.append(symbol)
         }
-        return mapped
+        return String(mapped)
+    }
+
+    /// 依 ASCII 鍵碼直接查注音符號，供逐鍵路徑使用。
+    private static let bopomofoKeys: [Unicode.Scalar?] = {
+        var table = [Unicode.Scalar?](repeating: nil, count: 256)
+        for (key, symbol) in bopomofoMap { table[Int(key.utf8.first!)] = symbol.unicodeScalars.first }
+        return table
+    }()
+
+    /// 讀音逐一拆成注音符號。內容全是注音時不必做字素切分。
+    static func readingSymbols(_ readings: [String]) -> [String] {
+        let joined = readings.joined()
+        guard joined.unicodeScalars.allSatisfy({ BopomofoOrderCorrection.group(of: $0) != nil }) else {
+            return joined.map { String($0) }
+        }
+        return joined.unicodeScalars.map { String($0) }
     }
 
     static func resolveCandidates(for buffer: String) -> [String] {
@@ -30,7 +46,7 @@ extension SessionCtl {
     static func shouldFinalizeCurrentReading(current: String, incoming: String) -> Bool {
         guard !current.isEmpty else { return false }
         guard incoming.unicodeScalars.count == 1, let scalar = incoming.unicodeScalars.first else { return false }
-        if toneMarks.contains(scalar) {
+        if BopomofoOrderCorrection.isTone(scalar) {
             let currentState = analyzeSyllablePrefix(current)
             let continuedState = analyzeSyllablePrefix(current + incoming)
             if continuedState.possible {
@@ -38,7 +54,7 @@ extension SessionCtl {
             }
             return currentState.complete
         }
-        guard syllableStarters.contains(scalar) else { return false }
+        guard BopomofoOrderCorrection.group(of: scalar) != nil else { return false }
         let currentState = analyzeSyllablePrefix(current)
         guard currentState.complete else { return false }
         let continuedState = analyzeSyllablePrefix(current + incoming)
@@ -52,53 +68,41 @@ extension SessionCtl {
     }
 
     static func analyzeSyllablePrefix(_ reading: String) -> SyllablePrefixState {
-        guard !reading.isEmpty else { return .init(possible: false, complete: false) }
-        let chars = reading.map(String.init)
-        let toneCount = chars.filter { toneMarks.contains($0.unicodeScalars.first!) }.count
-        if toneCount > 1 { return .init(possible: false, complete: false) }
-        if toneCount == 1 {
-            guard let last = chars.last,
-                  toneMarks.contains(last.unicodeScalars.first!),
-                  chars.count > 1 else {
-                return .init(possible: false, complete: false)
+        let impossible = SyllablePrefixState(possible: false, complete: false)
+        let complete = SyllablePrefixState(possible: true, complete: true)
+        var symbols = reading.unicodeScalars[...]
+        if let last = symbols.last, BopomofoOrderCorrection.isTone(last) {
+            // 聲調只能接在完整音節之後。
+            symbols = symbols.dropLast()
+            let base = analyzeToneless(symbols)
+            return base.complete ? complete : impossible
+        }
+        return analyzeToneless(symbols)
+
+        func analyzeToneless(_ symbols: Substring.UnicodeScalarView) -> SyllablePrefixState {
+            var rest = symbols
+            guard let first = rest.first else { return impossible }
+            if BopomofoOrderCorrection.group(of: first) == 0 {
+                rest = rest.dropFirst()
+                if rest.isEmpty { return .init(possible: true, complete: ("ㄓ"..."ㄙ").contains(first)) }
             }
-            let base = chars.dropLast().joined()
-            let baseState = analyzeSyllablePrefix(base)
-            return .init(possible: baseState.complete, complete: baseState.complete)
-        }
-
-        var index = 0
-        let onset: String?
-        if let first = chars.first, initials.contains(first.unicodeScalars.first!) {
-            onset = first
-            index = 1
-        } else {
-            onset = nil
-        }
-
-        let remain = Array(chars[index...])
-        if remain.isEmpty {
-            if let onset {
-                return .init(possible: true, complete: syllabicInitialSet.contains(onset))
+            guard let next = rest.popFirst() else { return impossible }
+            switch BopomofoOrderCorrection.group(of: next) {
+            case 1:
+                guard let final = rest.popFirst() else { return complete }
+                return rest.isEmpty && finals(after: next).contains(final) ? complete : impossible
+            case 2: return rest.isEmpty ? complete : impossible
+            default: return impossible
             }
-            return .init(possible: false, complete: false)
         }
 
-        if let first = remain.first, medialSet.contains(first) {
-            if remain.count == 1 {
-                return .init(possible: true, complete: true)
+        func finals(after medial: Unicode.Scalar) -> String.UnicodeScalarView {
+            switch medial {
+            case "ㄧ": return "ㄚㄛㄝㄠㄡㄢㄣㄤㄥ".unicodeScalars
+            case "ㄨ": return "ㄚㄛㄞㄟㄢㄣㄤㄥ".unicodeScalars
+            default: return "ㄝㄢㄣㄥ".unicodeScalars
             }
-            guard remain.count == 2, let allowed = allowedFinalsAfterMedial[first], allowed.contains(remain[1]) else {
-                return .init(possible: false, complete: false)
-            }
-            return .init(possible: true, complete: true)
         }
-
-        if remain.count == 1, finalSet.contains(remain[0]) {
-            return .init(possible: true, complete: true)
-        }
-
-        return .init(possible: false, complete: false)
     }
 
     static func resolveCommittedText(allReadings: [String]) -> String {

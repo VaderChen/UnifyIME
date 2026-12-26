@@ -124,6 +124,14 @@ enum ChineseCharacterContext {
         }
     }
 
+    /// 單字在語料中的自然對數機率。
+    static func frequency(of character: String) -> Double? {
+        guard let symbol = character.utf16.first, character.utf16.count == 1, 0x3400...0x9fff ~= symbol,
+              let table else { return nil }
+        // 表格以每 0.1 個自然對數為一單位。
+        return -Double(table[table.startIndex + 16 + Int(symbol)]) / 10
+    }
+
     static func preferred(_ proposal: [ComposedSegment], over original: [ComposedSegment]) -> [ComposedSegment] {
         guard proposal != original, let table else { return original }
         let before = original.flatMap { $0.value.utf16 }

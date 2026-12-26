@@ -17,7 +17,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'CommitModel/worker'))
 import compact_bpe
-from lattice import BOUNDARY, CharacterContext, LatticePaths, Lexicon, TitleIndex
+from lattice import BOUNDARY, CharacterContext, LatticePaths, Lexicon, TitleIndex, matches
 
 
 class TemporaryFiles(unittest.TestCase):
@@ -67,8 +67,25 @@ class DataSmoke(TemporaryFiles):
         with patch('lattice.hash', return_value=3, create=True):
             lexicon = Lexicon(self.root)
             self.assertEqual(list(lexicon.get('甲').items()), [('臺灣', 7), ('台灣', 4)])
-            self.assertEqual(lexicon.singles, {'乙': {'魚', '餘'}})
+            self.assertEqual(lexicon.singles, {'乙': {'魚', '餘'}, '乙?': {'魚', '餘'}})
             self.assertIsNone(lexicon.get('丙'))
+
+    def test_lexicon_finds_words_with_unknown_tones(self):
+        (self.root / 'phrase_map.tsv').write_text(
+            'ㄉㄨㄥˋㄨˋ\t動物\t9\nㄉㄨㄥㄨ\t東屋\t1\nㄉㄨㄥˇㄨˋ\t懂霧\t2\nㄉㄨㄥㄨˊ\t冬無\t3\n')
+        (self.root / 'common_map.tsv').write_text('ㄉㄨㄥ\t東\nㄉㄨㄥ\t冬\nㄉㄨㄥˋ\t動\nㄉㄨㄥˋ\t洞\nㄨ\t屋\nㄨˋ\t物\n')
+        lexicon = Lexicon(self.root)
+        self.assertEqual(lexicon.get('ㄉㄨㄥㄨ'), {'東屋': 1})
+        self.assertEqual(lexicon.get('ㄉㄨㄥ?ㄨ?'), {'動物': 9, '東屋': 1, '懂霧': 2, '冬無': 3})
+        self.assertTrue(matches('ㄉㄨㄥ?ㄨ?', 'ㄉㄨㄥˇㄨ') and not matches('ㄉㄨㄥ?ㄨ', 'ㄉㄨㄥㄨˋ'))
+        # 已打的聲調仍須相符。
+        self.assertEqual(lexicon.get('ㄉㄨㄥ?ㄨˋ'), {'動物': 9, '懂霧': 2})
+        self.assertIsNone(lexicon.get('ㄉㄨ?ㄨ?'))
+        self.assertEqual(lexicon.singles['ㄉㄨㄥ?'], {'東', '冬', '動', '洞'})
+        self.assertEqual(lexicon.ranks('ㄉㄨㄥ?'), {'東': 0, '冬': 1, '動': 0, '洞': 1})
+        paths = LatticePaths(SimpleNamespace(log_probability=lambda gram: 0.), lexicon, 1., width=4)
+        posterior = [{'東': -1., '動': 0.}, {'屋': -1., '物': 0.}]
+        self.assertEqual(paths.ranked(['ㄉㄨㄥ?', 'ㄨ?'], posterior, 1)[0][0], '動物')
 
     def test_context_matches_direct_lookup(self):
         path = self.root / 'counts.bin'
@@ -265,17 +282,20 @@ class SyllableContextSmoke(TemporaryFiles):
         self.assertEqual(set(rows[2]), {'乙', '以'})
         self.assertEqual(self.context.posterior('', phones[:2], {0: '甲', 1: '二'}), rows[:2])
 
-    def test_review_batch_matches_separate_queries(self):
+    def test_visible_batch_matches_separate_queries(self):
         phones = ['ㄐㄧㄚˇ', 'ㄧˇ']
         words = ['甲乙', '假以']
-        masked, visible = self.context.review('前', phones, words)
-        rows = [self.context.infer('前', phones, [text], [[i]])[0][0] for i, text in enumerate(['_乙', '甲_'])
-                for text in [[None if char == '_' else char for char in text]]]
-        for word, score in zip(words, masked):
-            self.assertAlmostEqual(score, sum(row[char] for row, char in zip(rows, word)), places=3)
-        for word, score in zip(words, visible):
-            seen, = self.context.infer('前', phones, [word], [[0, 1]])
-            self.assertAlmostEqual(score, sum(row[char] for row, char in zip(seen, word)), places=3)
+        rows = [self.context.infer('前', phones, [word], [[0, 1]])[0] for word in words]
+        expected = [sum(row[char] for row, char in zip(rows[i], word)) for i, word in enumerate(words)]
+        for seen in None, {words[0]: rows[0]}, dict(zip(words, rows)):
+            np.testing.assert_allclose(self.context.visible('前', phones, words, seen=seen), expected, atol=1e-3)
+        self.assertEqual(self.context.visible('', phones, words, {0: '甲', 1: '乙'}), [0, 0])
+
+    def test_average_combines_probabilities(self):
+        from syllable_context import average
+        row, = average([[{'甲': 0., '假': -50.}], [{'甲': -50., '假': 0.}]])
+        self.assertAlmostEqual(row['甲'], math.log(.5))
+        self.assertAlmostEqual(row['甲'], row['假'])
 
     def test_mismatched_tables_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -466,14 +486,19 @@ class WorkerSmoke(TemporaryFiles):
                          [('左', ['甲', '乙'], '一二'), ('左二一app ', ['丙'], '三'), ('左二一app 三，', ['丁'], '四')])
 
     def ranker(self):
-        from worker import CommitRanker
+        from document import Document
+        from worker import CommitRanker, ToneHabit
         ranker = CommitRanker.__new__(CommitRanker)
-        ranker.recent, ranker.stats = {}, Counter()
+        ranker.recent, ranker.searched, ranker.stats = {}, {}, Counter()
         ranker.dictionary = self.split_dictionary()
         ranker.lattice, ranker.context, ranker.language, ranker.titles = Mock(), Mock(), Mock(), Mock()
         ranker.titles.spans.return_value = []
         ranker.titles.variants.return_value = []
         ranker.titles.coverage.return_value = 0
+        ranker.lattice.log_probability.return_value = -8.
+        ranker.lattice.lex.singles = {}
+        ranker.document = Document('', ranker.lattice)
+        ranker.habit = ToneHabit(ranker.dictionary.singles)
         return ranker
 
     def test_reuse_only_complete_unchanged_chunks(self):
@@ -510,7 +535,7 @@ class WorkerSmoke(TemporaryFiles):
         ranker.context.posterior.return_value = posterior
         ranker.lattice.ranked.return_value = [('一貳', 0.), ('一二', -1.)]
         ranker.lattice.evidence.return_value = (0., 0.)
-        ranker.context.review.return_value = ([0., 0.], [0., 0.])
+        ranker.context.visible.return_value = [0., 0.]
         ranker.language.scores.return_value = ([0., 0.], [0., 0.])
 
         def choose(native='一貳'):
@@ -520,14 +545,57 @@ class WorkerSmoke(TemporaryFiles):
         self.assertGreater(WEIGHTS['native'], WEIGHTS['sound'] * .8)
         self.assertEqual(choose(), '一貳')
         self.assertEqual(choose('一二'), '一二')
-        for function, index, name in [(ranker.language.scores, 0, 'language'), (ranker.language.scores, 1, 'ending'),
-                                      (ranker.context.review, 0, 'masked'), (ranker.context.review, 1, 'visible')]:
+        same = [0., 0.]
+        for function, name, values in [
+                (ranker.language.scores, 'language', lambda behind: (behind, same)),
+                (ranker.language.scores, 'ending', lambda behind: (same, behind)),
+                (ranker.context.visible, 'visible', lambda behind: behind)]:
             with self.subTest(name=name):
-                values = [[0., 0.], [0., 0.]]
-                values[index] = [-1 / WEIGHTS[name], 0.]
-                function.return_value = tuple(values)
+                usual = function.return_value
+                function.return_value = values([-1 / WEIGHTS[name], 0.])
                 self.assertEqual(choose(), '一二')
-                function.return_value = ([0., 0.], [0., 0.])
+                function.return_value = usual
+
+    def test_hopeless_candidates_skip_the_language_model(self):
+        from worker import CLOSE, WEIGHTS
+        ranker = self.ranker()
+        ranker.lattice.evidence.return_value = (0., 0.)
+        ranker.language.scores.side_effect = lambda left, words: ([0.] * len(words), [0.] * len(words))
+        words = ['一二', '一貳', '一兒']
+
+        def score(*behind, compared=False):
+            ranker.language.scores.reset_mock()
+            ranker.context.visible.return_value = [-value / WEIGHTS['visible'] for value in behind]
+            return ranker.scores('', ['甲', '乙'], '', [{}, {}], words, [0., 0., 0.], [], compared=compared)
+
+        result = score(0., CLOSE - .1, CLOSE + .1)
+        self.assertEqual(ranker.language.scores.call_args.args[1], words[:2])
+        self.assertAlmostEqual(result[1], .1 - CLOSE)
+        self.assertEqual(result[2], -math.inf)
+        # 只剩一個候選時不必執行，但要和其他讀音比較時仍須有完整的分數。
+        self.assertEqual(score(0., CLOSE + 1, CLOSE + 1)[1:], [-math.inf] * 2)
+        ranker.language.scores.assert_not_called()
+        score(0., CLOSE + 1, CLOSE + 1, compared=True)
+        self.assertEqual(ranker.language.scores.call_args.args[1], words[:1])
+
+    def test_language_model_does_not_choose_between_spellings(self):
+        ranker = self.ranker()
+        ranker.lattice.evidence.return_value = (0., 0.)
+        ranker.context.visible.return_value = [0., -1., -2.]
+        ranker.language.scores.side_effect = lambda left, words: (
+            [{'月台': -9., '月臺': 0., '月抬': -1.}[word] for word in words], [0.] * len(words))
+
+        def score(words, **options):
+            return ranker.scores('', ['甲', '乙'], '', [{}, {}], words, [0.] * len(words), [], **options)
+
+        result = score(['月台', '月臺', '月抬'], compared=False)
+        self.assertEqual(max(result), result[0])
+        self.assertGreater(result[1], result[2])
+        ranker.context.visible.return_value = [0., -1.]
+        ranker.language.scores.reset_mock()
+        result = score(['月台', '月臺'], compared=False)
+        self.assertGreater(result[0], result[1])
+        ranker.language.scores.assert_not_called()
 
     def test_legal_original_is_always_compared(self):
         ranker = self.ranker()
@@ -573,19 +641,183 @@ class WorkerSmoke(TemporaryFiles):
         ranker.context.posterior.side_effect = [None]
         self.assertIsNone(ranker.decode('', ['子', '丑', '丁'], '柒捌四'))
 
-    def test_invalid_requests_do_not_stop_the_service(self):
+    def test_document_remembers_earlier_words(self):
+        from document import LENGTH, Document
+        common = {'的': -3., '石': -7.}
+        lattice = SimpleNamespace(lex=SimpleNamespace(singles={'ㄧㄡˇ': {'有', '黝'}, 'ㄌㄧㄢˊ': {'連', '簾'}, 'ㄕˊ': {'時', '石'}}),
+                                  log_probability=lambda gram: common.get(chr(gram & 0xffff), -9.))
+        document = Document('有的黝簾石的' + '，' * 10, lattice)
+        phones = ['ㄧㄡˇ', 'ㄌㄧㄢˊ', 'ㄕˊ']
+        self.assertEqual(document.spans(phones), {(0, 2, '黝簾'), (0, 3, '黝簾石'), (1, 3, '簾石')})
+        # 整詞的三個字都不同也能換回，讀音不符的片段不採用。
+        posterior = [{'有': 0., '黝': -9.}, {'連': 0., '簾': -9.}, {'時': 0., '石': -3.}]
+        best = document.variants('有連時', phones, posterior, lambda word: document.agreement(word)[0])
+        self.assertEqual(best[0], '黝簾石')
+        self.assertNotIn('有連時', best)
+        # 太常見的字重複出現不加分，越少見加分越多。
+        self.assertEqual(document.agreement('的')[1], 0)
+        self.assertGreater(document.agreement('黝')[1], document.agreement('石')[1])
+        self.assertEqual(document.agreement('連'), (0, 0))
+        # 只看最近的前文。
+        self.assertEqual(Document('黝簾石' + '，' * LENGTH, lattice).spans(phones), set())
+        self.assertEqual(Document('', lattice).variants('有連時', phones, posterior, len), [])
+
+    def test_earlier_words_join_the_comparison(self):
+        ranker = self.ranker()
+        ranker.lattice.lex.singles = {'甲': {'一', '壹'}, '乙': {'二', '貳'}}
+        ranker.lattice.ranked.return_value = [('一二', 0.)]
+        ranker.lattice.evidence.return_value = 0., 0.
+        ranker.context.posterior.return_value = [{'一': 0., '壹': -9.}, {'二': 0., '貳': -9.}]
+        query = ['甲', '乙'], '一二'
+        self.assertTrue(ranker.find('沒有相同的詞', *query).clear)
+        found = ranker.find('大寫壹貳', *query)
+        self.assertEqual(found.words[:2], ['一二', '壹貳'])
+        self.assertFalse(found.clear)
+        ranker.language.scores.return_value = [0.] * len(found.words), [0.] * len(found.words)
+        ranker.context.visible.return_value = [0.] * 2
+        self.assertEqual(ranker.decode('大寫壹貳', *query), '壹貳')
+
+    def test_clauses_keep_the_whole_document_context(self):
+        from document import LENGTH
+        from worker import decode_clauses
+        ranker = SimpleNamespace(predict_chunk=Mock(side_effect=lambda left, readings, native: native), dictionary={})
+        decode_clauses(ranker, '前' * (LENGTH + 9), ['甲', '乙'], ['一', '二'], [[0, 2]])
+        self.assertEqual(ranker.predict_chunk.call_args.args[0], '前' * LENGTH)
+
+    def test_tone_habit_follows_the_committed_text(self):
+        from worker import ToneHabit
+        singles = {'ㄉㄨㄥ': {'東'}, 'ㄉㄨㄥ?': {'東', '動'}, 'ㄨˋ': {'物'}, 'ㄨˋ?': {'物'}}
+        phones = ['ㄉㄨㄥ', 'app', '，', 'ㄨˋ']
+        toned, toneless = ToneHabit(singles), ToneHabit(singles)
+        self.assertLess(toned.penalty, ToneHabit.SETTLED)
+        for _ in range(30):
+            toned.learn(phones, ['東', 'app', '，', '物'])
+            toneless.learn(phones, ['動', 'app', '，', '物'])
+        self.assertGreater(toned.penalty, ToneHabit.SETTLED)
+        self.assertEqual(toneless.penalty, .8)
+        # 改變習慣後，幾次就會重新考慮省略聲調。
+        for _ in range(5):
+            toned.learn(phones, ['動', 'app', '，', '物'])
+        self.assertLess(toned.penalty, ToneHabit.SETTLED)
+        # 打過聲調、標點和讀音不符的字不計算。
+        before = toned.omitted, toned.total
+        toned.learn(['ㄨˋ', '，', '', 'ㄉㄨㄥ'], ['物', '，', '', '西'])
+        self.assertEqual((toned.omitted, toned.total), before)
+
+    def test_committed_text_updates_the_habit_once(self):
+        ranker = SimpleNamespace(stats=Counter(), searched={}, habit=Mock(), draft=lambda *query: ('三二一', True))
+        sent = [{'readings': ['甲', '乙'], 'units': ['一', '二']}, {'readings': ['丙'], 'units': ['三']}]
+        self.serve(ranker, json.dumps({**self.GOOD, 'committed': sent}), json.dumps(self.GOOD))
+        self.assertEqual([call.args for call in ranker.habit.learn.call_args_list],
+                         [(['甲', '乙'], ['一', '二']), (['丙'], ['三'])])
+
+    def test_toneless_candidates_depend_on_the_habit(self):
+        from worker import ToneHabit
+        ranker = self.ranker()
+        ranker.dictionary.singles.update({'ㄉㄨㄥ': {'東'}, 'ㄉㄨㄥ?': {'東', '動'}, 'ㄨˋ': {'物'}, 'ㄨˋ?': {'物'}})
+        ranker.habit = ToneHabit(ranker.dictionary.singles)
+        query = '', ['ㄉㄨㄥ', 'ㄨˋ'], '東物'
+        self.assertEqual(ranker.loosened(query[1]), ['ㄉㄨㄥ?', 'ㄨˋ'])
+        self.assertIsNone(ranker.loosened(['ㄨˋ', '甲']))
+        ranker.lattice.evidence.return_value = 0., 0.
+        ranker.lattice.ranked.side_effect = lambda readings, *_: (
+            [('動物', 0.), ('東物', 0.)] if 'ㄉㄨㄥ?' in readings else [('東物', 0.)])
+        ranker.context.posterior.side_effect = lambda left, readings, fixed=None: (
+            [{'東': -.1, '動': -.1}, {'物': 0.}] if 'ㄉㄨㄥ?' in readings else [{'東': 0.}, {'物': 0.}])
+        ranker.context.look.side_effect = lambda left, readings, words, free: [
+            ranker.context.posterior(left, readings) for _ in words]
+        for gain, answer in (1, '東物'), (9, '動物'):
+            ranker.recent.clear()
+            ranker.scores = Mock(side_effect=lambda *query: [score - penalty for score, penalty in zip([gain, 0.], query[-1])])
+            ranker.habit.omitted, ranker.habit.total = 1., 10.
+            self.assertFalse(ranker.draft(*query)[1])
+            self.assertEqual(ranker.decode(*query), answer)
+        # 一向打全聲調時，不搜尋省略聲調的候選。
+        ranker.habit.omitted, ranker.habit.total = .1, 60.
+        ranker.searched.clear()
+        ranker.lattice.ranked.reset_mock()
+        self.assertEqual(ranker.decode(*query), '東物')
+        self.assertEqual([call.args[0] for call in ranker.lattice.ranked.call_args_list], [query[1]])
+
+    def test_second_look_adds_candidates(self):
+        from worker import ToneHabit
+        ranker = self.ranker()
+        ranker.dictionary.singles.update({'ㄉㄨㄥ': {'東'}, 'ㄉㄨㄥ?': {'東', '動', '洞'}, 'ㄨˋ': {'物'}, 'ㄨˋ?': {'物'}})
+        ranker.habit = ToneHabit(ranker.dictionary.singles)
+        ranker.lattice.evidence.return_value = 0., 0.
+        ranker.context.posterior.return_value = [{'東': -1., '動': -1., '洞': -5.}, {'物': 0.}]
+        ranker.context.look.side_effect = lambda left, readings, words, free: [
+            [{'東': -9., '動': -9., '洞': 0.}, {'物': 0.}] for _ in words]
+        ranker.lattice.ranked.side_effect = [[('動物', 0.), ('東物', -1.)], *[[('洞物', 0.), ('動物', -1.)]] * 2]
+        ranker.scores = Mock(side_effect=lambda left, readings, native, posterior, words, *_: [
+            9. * (word == '洞物') for word in words])
+        self.assertEqual(ranker.decode('', ['ㄉㄨㄥ', 'ㄨˋ'], '東物'), '洞物')
+        # 第二次只重看第一次補上的候選。
+        self.assertEqual([call.args[2] for call in ranker.context.look.call_args_list], [['動物', '東物'], ['洞物']])
+        self.assertEqual(ranker.scores.call_args.args[4:6], (['動物', '東物', '洞物'], [-1., -1., -5.]))
+
+    def test_draft_shares_its_search_with_the_ranking(self):
+        from worker import CONFIDENT, draft_clauses, decode_clauses
+        ranker = self.ranker()
+        ranker.lattice.ranked.return_value = [('一貳', 0.), ('一二', -1.)]
+        ranker.scores = Mock(return_value=[0., 1.])
+        query = '', ['甲', '乙'], ['一', '貳'], [[0, 2]]
+        ranker.context.posterior.return_value = [{'一': 0.}, {'貳': 0., '二': -CONFIDENT + .1}]
+        self.assertEqual(draft_clauses(ranker, *query), ('一貳', False))
+        ranker.scores.assert_not_called()
+        self.assertEqual(decode_clauses(ranker, *query), '一二')
+        self.assertEqual(ranker.lattice.ranked.call_count, 1)
+        # 決選後的答案可直接回覆，不再搜尋。
+        self.assertEqual(draft_clauses(ranker, *query), ('一二', True))
+        self.assertEqual(ranker.lattice.ranked.call_count, 1)
+        # 第一名明顯領先時，初步結果就是最終答案。
+        ranker.recent.clear()
+        ranker.context.posterior.return_value = [{'一': 0.}, {'貳': 0., '二': -CONFIDENT - .1}]
+        self.assertEqual(draft_clauses(ranker, *query), ('一貳', True))
+        self.assertEqual(decode_clauses(ranker, *query), '一貳')
+        self.assertEqual(ranker.scores.call_count, 1)
+
+    def test_draft_considers_recovered_tones(self):
+        ranker = self.ranker()
+        item = lambda word, sound: SimpleNamespace(readings=[], words=[word], sounds=[sound], posterior=[], clear=True)
+        found = {('甲',): item('區', 0.), ('甲ˋ',): item('去', 0.)}
+        ranker.find = Mock(side_effect=lambda left, readings, native: found[tuple(readings)])
+        ranker.lattice.evidence.side_effect = lambda word, readings, posterior: ({'區': -20., '去': 0.}[word], 0.)
+        with patch('worker.recover_tones', return_value=['甲ˋ']):
+            self.assertEqual(ranker.draft('', ['甲'], '去'), ('去', False))
+            ranker.lattice.evidence.side_effect = lambda word, readings, posterior: (0., 0.)
+            self.assertEqual(ranker.draft('', ['甲'], '去'), ('區', False))
+            found['甲',] = None
+            self.assertEqual(ranker.draft('', ['甲'], '去'), ('去', False))
+
+    def serve(self, ranker, *lines):
         import io
         from worker import serve
-        ranker = SimpleNamespace(stats=Counter(), predict_chunk=lambda left, readings, native: native[::-1])
-        good = {'left': '', 'readings': list('甲乙丙'), 'baseline': list('一二三'), 'clauses': [[0, 3]]}
-        lines = ['不是 JSON', json.dumps({**good, 'baseline': list('一二')}), json.dumps({**good, 'baseline': '一二三'}),
-                 json.dumps({**good, 'clauses': [[2, 2]]}), json.dumps({**good, 'baseline': ['一', 'app', '三']}),
-                 json.dumps(good)]
         output = io.StringIO()
         with patch('sys.stdin', io.StringIO('\n'.join(lines))), patch('sys.stdout', output):
             serve(ranker, False)
-        answers = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertEqual(answers, [{'ready': True}, *[{'text': None}] * 5, {'text': '三二一'}])
+        first, *answers = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(first, {'ready': True})
+        return answers
+
+    GOOD = {'left': '', 'readings': list('甲乙丙'), 'baseline': list('一二三'), 'clauses': [[0, 3]]}
+
+    def test_invalid_requests_do_not_stop_the_service(self):
+        ranker = SimpleNamespace(stats=Counter(), searched={}, habit=Mock(), draft=lambda left, readings, native: (native[::-1], True))
+        good = self.GOOD
+        answers = self.serve(ranker, '不是 JSON', json.dumps({**good, 'baseline': list('一二')}),
+                             json.dumps({**good, 'baseline': '一二三'}), json.dumps({**good, 'clauses': [[2, 2]]}),
+                             json.dumps({**good, 'baseline': ['一', 'app', '三']}), 'rank', json.dumps(good))
+        self.assertEqual(answers, [*[{'text': None}] * 6, {'text': '三二一'}])
+
+    def test_ranking_runs_only_when_requested(self):
+        ranker = SimpleNamespace(stats=Counter(), searched={}, habit=Mock(), draft=lambda left, readings, native: (native[::-1], False),
+                                 predict_chunk=Mock(side_effect=lambda left, readings, native: native))
+        first, second = json.dumps(self.GOOD), json.dumps({**self.GOOD, 'baseline': list('四五六')})
+        # 第一個請求被取代，只有第二個需要最終結果。重複的指令不會再算一次。
+        self.assertEqual(self.serve(ranker, first, second, 'rank', 'rank'),
+                         [{'draft': '三二一'}, {'draft': '六五四'}, {'text': '四五六'}, {'text': None}])
+        self.assertEqual(ranker.predict_chunk.call_count, 1)
 
 
 if __name__ == '__main__':

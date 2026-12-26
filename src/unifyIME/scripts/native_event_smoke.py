@@ -76,6 +76,7 @@ injected = r'''
                         "vocab_revision": vocab?.revision ?? 0, "vocab_terms": vocab?.entries.map(\.surface) ?? [],
                         "vocab_live": availablePhrases,
                         "sources": ctl.unifiedState().sourceInputs,
+                        "model_requested": ctl.preparedCommitModel != nil,
                         "model_prepared": ctl.preparedCommitModel?.answer(until: .now()) != nil,
                         "candidates": snap.candidateEntries.map(\.text)]
                 }
@@ -134,6 +135,7 @@ injected = r'''
                     } else if action == "command-tab" { handled = ctl.didCommand(by: #selector(NSResponder.insertTab(_:)), client: client)
                     } else if action == "command-page-up" { handled = ctl.didCommand(by: #selector(NSResponder.pageUp(_:)), client: client)
                     } else if action == "wait" { RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+                    } else if action == "turn" { RunLoop.current.run(until: Date().addingTimeInterval(0.02))
                     } else if action == "wait-preview" {
                         RunLoop.current.run(until: Date().addingTimeInterval(1.65))
                     } else if action == "wait-model" {
@@ -381,12 +383,21 @@ rows.extend([
 ])
 if options.model_app:
     preview_keys = ['raw:a86z06y942/3ji3uvu84', 'flush']
+    first_sentence = ['raw:vu0', 'space', 'raw:gp', 'space', 'raw:cj', 'space', 'raw:vu', 'space', 'shift:<',
+                      'flush', 'wait-model', 'enter']
+    second_sentence = ['raw:y941u,', 'space', 'raw:fu4ck', 'space', 'raw:d.3gjo3', 'flush', 'wait-model', 'enter']
     rows[:0] = [
         dict(row_id='commit-model-asynchronous',
              keys=['raw:su3cl3wu0fu4', 'flush', 'wait-model', 'enter'], expected='你好天氣'),
         dict(row_id='commit-model-punctuation',
              keys=['raw:su3cl3wu0fu4', 'shift:<', 'raw:su3cl3wu0fu4', 'flush', 'wait-model', 'enter'],
              expected='你好天氣，你好天氣'),
+        # 測試用戶端不提供前文，須以輸入法送出的文字代替。移動游標後不沿用。
+        dict(row_id='commit-model-own-context',
+             keys=[*first_sentence, *second_sentence], expected='先深呼吸，再憋氣喝口水'),
+        dict(row_id='commit-model-moved-context',
+             keys=[*first_sentence, 'left', *second_sentence], expected='先深呼吸，在憋氣喝口水'),
+        dict(row_id='commit-model-immediate', keys=['raw:su3cl3', 'flush', 'turn', 'enter']),
         dict(row_id='idle-default', keys=preview_keys + ['wait', 'wait-preview', 'enter']),
         dict(row_id='idle-short', preview_ms=500, keys=preview_keys + ['wait-model', 'wait', 'enter']),
         dict(row_id='idle-off', preview_ms=0, keys=preview_keys + ['wait-preview', 'enter']),
@@ -403,9 +414,13 @@ actual={row['row_id']:row for row in map(json.loads,r.stdout.splitlines())}
 summary=[]
 for row in rows:
     states=actual[row['row_id']]['states']; last=states[-1]
-    if row['row_id'] in ('commit-model-asynchronous', 'commit-model-punctuation'):
+    if row['row_id'] in ('commit-model-asynchronous', 'commit-model-punctuation', 'commit-model-own-context',
+                         'commit-model-moved-context'):
         prepared = next(s for s in states if s['action']=='wait-model')
         passed = prepared['model_prepared'] and last['committed']==row['expected'] and not last['has_composition']
+    elif row['row_id'] == 'commit-model-immediate':
+        # 音節打完後，不等停頓就開始預測。
+        passed = next(s for s in states if s['action']=='turn')['model_requested'] and last['committed'] == '你好'
     elif row['row_id'] == 'idle-edit':
         passed = last['visible'] != '麻煩再等我一下' and last['has_composition'] and not last['committed']
     elif row['row_id'].startswith('idle-'):

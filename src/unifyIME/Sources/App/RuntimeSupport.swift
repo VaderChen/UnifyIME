@@ -530,7 +530,16 @@ func publishIMEProbe(route: String, input: String, composing: String, candidateE
     }
 }
 
-func publishBasicCandidateView(composing: String, candidateEntries: [CandidateEntry], selectedIndex: Int, anchor: CGPoint?, isVisible: Bool) {
+private var isCandidateViewPublished = false
+
+func publishBasicCandidateView(candidateEntries: [CandidateEntry], selectedIndex: Int, anchor: CGPoint?, isVisible: Bool) {
+    // 候選窗關閉時，接收端不需要內容。只在剛關閉時通知一次，不必每個按鍵都跨程序傳送。
+    guard isVisible else {
+        if isCandidateViewPublished { publishIMEState("") }
+        isCandidateViewPublished = false
+        return
+    }
+    isCandidateViewPublished = true
     let safeIndex = min(selectedIndex, max(candidateEntries.count - 1, 0))
     let candidateDump = candidateEntries.isEmpty
         ? "（空）"
@@ -538,7 +547,7 @@ func publishBasicCandidateView(composing: String, candidateEntries: [CandidateEn
             let prefix = idx == safeIndex ? compactSelectionMarker : ""
             return "\(prefix)\(idx + 1). \(entry.text)"
         }.joined(separator: "\n")
-    publishIMEState(candidateDump, anchor: anchor, showCandidates: isVisible)
+    publishIMEState(candidateDump, anchor: anchor)
 }
 
 func publishDetailedProbeIfNeeded(route: String, input: String, composing: @autoclosure () -> String, candidateEntries: @autoclosure () -> [CandidateEntry], selectedIndex: Int, focusInfo: String? = nil, anchor: CGPoint? = nil) {

@@ -80,7 +80,11 @@ extension SessionCtl {
 
         // Match refCode behavior more closely: exact candidates for the focused
         // segment should come first, before any overlapping shorter/longer spans.
-        let exactFocusCandidates = resolveCandidates(for: focus.reading)
+        var exactFocusCandidates = resolveCandidates(for: focus.reading)
+        if focus.length == 1, exactFocusCandidates == [focus.reading] {
+            // 第一聲沒有字，表示省略了聲調。列出同音節的常用字。
+            exactFocusCandidates = MixedSegmentation.commonCharacters(forToneless: focus.reading) + [focus.reading]
+        }
         appendFocusedTrace("focus.resolve readings=\(readings.joined(separator: "/")) focus=\(focus.start):\(focus.length):\(focus.reading)=\(focus.value) exact=\(exactFocusCandidates.joined(separator: "|"))")
         if exactFocusCandidates != [focus.reading] {
             for value in exactFocusCandidates where !merged.contains(value) {

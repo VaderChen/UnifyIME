@@ -128,17 +128,21 @@ enum PhoneticIMECore {
             if state.pendingRawInput.isEmpty, !state.currentReading.isEmpty {
                 state.pendingRawInput = UnifiedCompositionState.sourceInput(for: state.currentReading)
             }
-            for (rawCharacter, mappedCharacter) in zip(loweredToken, mapped) {
+            // 只有音節完成或插入時讀音才會改變，其餘按鍵不必重算符號。
+            var symbolsAreCurrent = false
+            for (rawCharacter, mappedCharacter) in zip(loweredToken.unicodeScalars, mapped.unicodeScalars) {
                 let rawKey = String(rawCharacter)
                 let symbol = String(mappedCharacter)
+                let isTone = BopomofoOrderCorrection.isTone(mappedCharacter)
                 let reordered = BopomofoOrderCorrection.appending(symbol, to: state.currentReading)
                 // 聲調先到但音節不合法時，允許後續按鍵逐步補齊並重排；
                 // 無法修復就保留原音節，避免污染下一個音節。
-                let pendingTone = state.currentReading.contains { "ˇˋˊ˙".contains($0) }
+                let pendingTone = state.currentReading.unicodeScalars.contains(where: BopomofoOrderCorrection.isTone)
                 if reordered == nil && (pendingTone || SessionCtl.shouldFinalizeCurrentReading(current: state.currentReading, incoming: symbol)) {
                     finalizeCurrentReading(state: &state)
+                    symbolsAreCurrent = false
                 }
-                if state.currentReading.isEmpty, "ˇˋˊ˙".contains(mappedCharacter) {
+                if state.currentReading.isEmpty, isTone {
                     continue
                 }
                 if state.currentReading.isEmpty {
@@ -146,14 +150,19 @@ enum PhoneticIMECore {
                         state.compositionCursorIndex = 0
                     }
                     prepareFocusedSegmentReplacementIfNeeded(state: &state)
+                    symbolsAreCurrent = false
                 }
                 state.currentReading = reordered ?? (state.currentReading + symbol)
                 state.pendingRawInput.append(rawKey)
                 state.selectedCandidateIndex = 0
-                state.rawReadingSymbols = state.readings.joined().map { String($0) }
-                if state.currentReading.contains(where: { "ˇˋˊ˙".contains($0) }),
+                if !symbolsAreCurrent {
+                    state.rawReadingSymbols = SessionCtl.readingSymbols(state.readings)
+                    symbolsAreCurrent = true
+                }
+                if state.currentReading.unicodeScalars.contains(where: BopomofoOrderCorrection.isTone),
                    BopomofoOrderCorrection.normalize(state.currentReading) != nil {
                     finalizeCurrentReading(state: &state)
+                    symbolsAreCurrent = false
                 }
             }
         }
@@ -323,7 +332,7 @@ enum PhoneticIMECore {
         state.readings.remove(at: deleteIndex - 1)
         state.currentReading = ""
         state.compositionCursorIndex = max(0, deleteIndex - 1)
-        state.rawReadingSymbols = state.readings.joined().map { String($0) }
+        state.rawReadingSymbols = SessionCtl.readingSymbols(state.readings)
         state.selectedCandidateIndex = 0
         pruneOverrides(state: &state)
     }
@@ -348,7 +357,7 @@ enum PhoneticIMECore {
         guard deleteIndex < state.readings.count else { return }
         state.rebaseOverrides(replacing: deleteIndex..<(deleteIndex + 1), insertedCount: 0)
         state.readings.remove(at: deleteIndex)
-        state.rawReadingSymbols = state.readings.joined().map { String($0) }
+        state.rawReadingSymbols = SessionCtl.readingSymbols(state.readings)
         state.selectedCandidateIndex = 0
         pruneOverrides(state: &state)
     }
@@ -380,7 +389,7 @@ enum PhoneticIMECore {
         }
         state.currentReading = ""
         state.compositionCursorIndex = insertionIndex + 1
-        state.rawReadingSymbols = state.readings.joined().map { String($0) }
+        state.rawReadingSymbols = SessionCtl.readingSymbols(state.readings)
         state.selectedCandidateIndex = 0
         ReadingBoundary.refineSuffix(&state)
     }

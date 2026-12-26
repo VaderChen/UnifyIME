@@ -1,3 +1,5 @@
+import AppKit
+import Carbon
 import Foundation
 
 /// 僅由隔離 Smoke 執行檔載入，不連接正式輸入法或使用者資料。
@@ -277,6 +279,94 @@ enum CompositionStrategyProbe {
                   && mixedRequest?.accepted("用 apq 做，好") == nil && mixedRequest?.accepted("用 app 做，") == nil,
                   "模型只能改寫中文子句")
             check(CommitModelRequest(baseline: "用 app 坐做，好", state: mixed, left: "") == nil, "組字與讀音不對應時不送出")
+            func request(_ text: String, _ phones: [String], left: String = "") -> CommitModelRequest? {
+                var state = UnifiedCompositionState()
+                state.readings = phones
+                state.compositionCursorIndex = phones.count
+                return CommitModelRequest(baseline: text, state: state, left: left)
+            }
+            let phones = ["ㄗㄞˋ", "ㄐㄧㄚ", "ㄗㄨㄛˋ", "ㄕˋ", "ㄑㄧㄥˊ"]
+            if let whole = request("再加坐事情", phones), let early = request("再加坐是", Array(phones.prefix(4))),
+               let partial = request("再加坐師", Array(phones.prefix(3)) + ["ㄕ"]),
+               let moved = request("再加坐是", Array(phones.prefix(4)), left: "我") {
+                let word = { (surface: String, _: ArraySlice<String>) in surface == "事情" }
+                check(whole.continuing(early, answer: "在家做是", isWord: word) == "在家做事情",
+                      "來不及預測時沿用先前答案，跨越交界的詞用原組字")
+                check(whole.continuing(early, answer: "在家做是") { _, _ in false } == "在家做是情", "沒有跨界詞時全部沿用")
+                check(whole.continuing(partial, answer: "在家做師", isWord: word) == "在家做事情", "聲調改變的音節不沿用")
+                check(whole.continuing(moved, answer: "在家做是", isWord: word) == nil, "左文不同時不沿用")
+                check(early.continuing(whole, answer: "在家做事情", isWord: word) == "在家做事", "刪字後可沿用較長組字的開頭")
+            } else { check(false, "無法建立接續測試的請求") }
+            if let mixedRequest, let shorter = request("用 app 做", Array(mixed.readings.prefix(5))) {
+                check(mixedRequest.continuing(shorter, answer: "佣 app 作") { _, _ in false } == "佣 app 作，好",
+                      "混打時依讀音格接續")
+                check(shorter.split("佣 app 作") == ["佣", " ", "app", " ", "作"], "送出的文字依讀音格拆開")
+            } else { check(false, "無法建立混打接續測試的請求") }
+            // 整串切分：中英詞頻一起比較。
+            func english(_ raw: String, replacing current: [Range<Int>] = []) -> [String]? {
+                let keys = Array(raw)
+                return MixedSegmentation.englishRanges(in: raw, replacing: current).map { $0.map { String(keys[$0]) } }
+            }
+            check(english("2jo4sd54xul6vul4eji3") == nil || english("2jo4sd54xul6vul4eji3") == ["sd"], "短縮寫不會切成別的英文")
+            check(english("ji32k7sql1j6cl3m/4") == ["sql"], "中文之間的縮寫辨識為英文")
+            check(english("ji32k7gpu1j6cl3m/4", replacing: [6..<9]) == nil, "縮寫也能拼成注音時沿用原切法")
+            check(english("5k4ek7veryg", replacing: [6..<11]) == nil, "未打完的下一個英文詞不拆開")
+            check(english("u3ru/m/4apichromedk3u3") == ["api", "chrome"], "連續的英文詞分開")
+            // 現行切法把「技術人員」的 ru、bp 誤認成英文時，改回中文。
+            check(english("rugjbpm0", replacing: [0..<2, 4..<6]) == [], "省略聲調的中文詞不當成英文")
+            check(english("rugjbpm0") == nil, "已是中文時不更動")
+            check(english("5k4ek7every", replacing: [6..<11]) == nil, "原切法合理時不更動")
+            check(english("ABC") == nil && english("a") == nil, "大寫與單鍵不處理")
+            func merged(_ raw: String) -> String? {
+                let behavior = CompositionLanguageRegistry.primary
+                var state = UnifiedCompositionState()
+                behavior.feed(token: raw, state: &state)
+                return MixedCompositionResolver.resolve(rawBuffer: raw, primaryTargetID: "bopomofo-zh-hant",
+                    primaryLanguageID: "zh-Hant", primaryBehavior: behavior, primaryState: state,
+                    primarySegments: UnifiedCompositionEngine.predict(state).presentation.displayedSegments)
+                    .materializedState.map { UnifiedCompositionEngine.predict($0).presentation.markedText }
+            }
+            // 中文有一段組不成第一聲，或句尾停在沒有第一聲的音節時，前面的英文照樣辨識。
+            check(merged("z8gk2k7leddk3u3x9")?.contains(" led ") == true, "省略聲調時保留中文之間的英文")
+            check(merged("vu;3ulm/4quantayji4")?.contains(" quanta ") == true, "混打時別名不會取代實際輸入的字")
+            check(merged("vu;3ulm/4featureflag2k7")?.contains(" feature flag ") == true, "合寫的英文詞仍分開顯示")
+            // 應用程式不提供前文時，以輸入法送出的文字代替。
+            var recent = RecentText()
+            func press(_ key: Int, _ characters: String = "", _ flags: NSEvent.ModifierFlags = []) {
+                recent.passThrough(keyCode: UInt16(key), characters: characters, modifiers: flags)
+            }
+            recent.append("今天天氣很好")
+            press(kVK_ANSI_A, "O"); press(kVK_ANSI_A, "K"); press(kVK_Return, "\r")
+            check(recent.text == "今天天氣很好OK\n", "交給應用程式的英文和換行也記為前文")
+            press(kVK_Delete, "\u{7f}"); press(kVK_Delete, "\u{7f}")
+            check(recent.text == "今天天氣很好O", "倒退鍵刪去最後一字")
+            press(kVK_LeftArrow, "\u{F702}", [.function, .numericPad])
+            check(recent.text.isEmpty, "移動游標後不沿用")
+            recent.append("貼上之前"); press(kVK_ANSI_V, "v", .command)
+            check(recent.text.isEmpty, "快捷鍵可能改變文字，不沿用")
+            recent.append(String(repeating: "字", count: 600))
+            check(recent.text.count == CommitModelRequest.leftContextLength, "前文有長度上限")
+            recent = RecentText()
+            recent.append("上一句")
+            check(recent.context(provided: "") == "上一句", "應用程式從未提供文字時採用自己的紀錄")
+            check(recent.context(provided: "文件內容") == "文件內容" && recent.context(provided: "").isEmpty,
+                  "應用程式提供過文字時，以它為準")
+            press(kVK_Return, "\r")
+            check(recent.context(provided: "") == "上一句\n", "送出訊息後欄位清空，仍參考上一則")
+            // 音節切分：以詞頻分開黏在一起的音節。
+            check(MixedSegmentation.syllables(in: ["tj6", "h3", "5j94"]) == ["tj6", "h3", "5", "j94"], "「除此之外」分成四個音節")
+            check(MixedSegmentation.syllables(in: ["rup", "wu0", "gj3"]) == nil, "已合理的切法不更動")
+            check(MixedSegmentation.syllables(in: ["gj"]) == nil && MixedSegmentation.syllables(in: ["vu0"]) == nil
+                  && MixedSegmentation.syllables(in: ["5j "]) == nil, "單一音節和已標明第一聲的音節不拆開")
+            check(merged("tjh35j94") == "除此之外", "整串中文套用新的音節切分")
+            check(merged("vu;3ulm/4sqltjh35j94")?.hasSuffix(" sql 除此之外") == true, "英文之後的中文也檢查音節")
+            check(merged("tjh35j9")?.isEmpty == false, "句尾省略聲調時仍可切分")
+            let toneless = MixedSegmentation.commonCharacters(forToneless: "ㄋㄧ")
+            check(toneless.first == "你" && toneless.contains("泥") && Set(toneless).count == toneless.count,
+                  "第一聲沒有字的音節列出各聲調的常用字")
+            check(MixedSegmentation.commonCharacter(forToneless: "ㄖㄣ") == "人"
+                  && MixedSegmentation.commonCharacter(forToneless: "ㄖㄣˊ") == nil, "只補沒有聲調的音節")
+            check(SessionCtl.resolveWalk(["ㄖㄣ"]).map(\.value) == ["人"], "省略聲調的單字不留下注音")
             check(UserFrequencyStore.revision(for: language) != revision &&
                   ChineseCharacterContext.decode(tokens, walker: provider.readingWalker) == nil,
                   "省略聲調的詞頻紀錄仍會交回原分詞")

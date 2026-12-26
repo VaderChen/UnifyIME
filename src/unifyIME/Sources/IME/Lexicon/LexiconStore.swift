@@ -266,11 +266,8 @@ struct LexiconStore {
                   (0x3105...0x3129).contains($0.value) || Self.isToneMark($0)
               } }) else { return [] }
         let bases = readings.map(normalizeReading)
-        let base = bases.joined()
-        var variants = Self.source.toneVariants(for: base)
-        if let extra = additionalToneVariants[base] { variants.append(contentsOf: extra) }
         var matches: [CompositionMatch] = []
-        for variant in variants {
+        for variant in toneVariants(for: bases.joined()) {
             let syllables = SessionCtl.splitReadingIntoSyllables(variant)
             guard syllables.count == readings.count else { continue }
             var distance = 0
@@ -296,6 +293,11 @@ struct LexiconStore {
         }
         var seen = Set<String>()
         return matches.filter { seen.insert($0.surface).inserted }
+    }
+
+    /// 去調後相同的多音節讀音。
+    func toneVariants(for base: String) -> [String] {
+        Self.source.toneVariants(for: base) + (additionalToneVariants[base] ?? [])
     }
 
     func normalizeReading(_ reading: String) -> String { Self.baseReading(reading) }

@@ -2,11 +2,20 @@ import Foundation
 
 /// 只重排同一個未完成音節，不增刪注音、不猜聲調，也不跨越合法音節邊界。
 enum BopomofoOrderCorrection {
-    private static let groups = [
-        "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ", "ㄧㄨㄩ",
-        "ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ", "ˊˇˋ˙"
-    ]
-    private static let knownBases: Set<String> = {
+    /// 注音符號的音類：聲母 0、介音 1、韻母 2、聲調 3。
+    static func group(of symbol: Unicode.Scalar) -> Int? {
+        switch symbol {
+        case "ㄅ"..."ㄙ": return 0
+        case "ㄧ"..."ㄩ": return 1
+        case "ㄚ"..."ㄦ": return 2
+        default: return isTone(symbol) ? 3 : nil
+        }
+    }
+    static func isTone(_ symbol: Unicode.Scalar) -> Bool {
+        symbol == "ˊ" || symbol == "ˇ" || symbol == "ˋ" || symbol == "˙"
+    }
+    /// 詞庫中有字的去調音節。
+    static let knownBases: Set<String> = {
         let lexicon = SessionCtl.traditionalChineseProvider.lexicon
         var result = Set<String>()
         // 原注音候選不能證明這是可轉成中文字的音節。
@@ -39,28 +48,42 @@ enum BopomofoOrderCorrection {
         return result
     }()
     private static func base(_ reading: String) -> String {
-        String(reading.filter { !groups[3].contains($0) })
+        guard reading.unicodeScalars.contains(where: isTone) else { return reading }
+        return String(String.UnicodeScalarView(reading.unicodeScalars.filter { !isTone($0) }))
     }
     private static func orderedSymbols(_ reading: String) -> String? {
-        var slots = Array(repeating: "", count: groups.count)
-        for symbol in reading {
-            guard let index = groups.firstIndex(where: { $0.contains(symbol) }), slots[index].isEmpty else { return nil }
-            slots[index] = String(symbol)
+        var slots: (Unicode.Scalar?, Unicode.Scalar?, Unicode.Scalar?, Unicode.Scalar?)
+        var last = -1
+        var ordered = true
+        for symbol in reading.unicodeScalars {
+            guard let index = group(of: symbol) else { return nil }
+            switch index {
+            case 0: guard slots.0 == nil else { return nil }; slots.0 = symbol
+            case 1: guard slots.1 == nil else { return nil }; slots.1 = symbol
+            case 2: guard slots.2 == nil else { return nil }; slots.2 = symbol
+            default: guard slots.3 == nil else { return nil }; slots.3 = symbol
+            }
+            if index < last { ordered = false }
+            last = index
         }
-        guard !slots.prefix(3).joined().isEmpty else { return nil }
-        return slots.joined()
+        guard slots.0 != nil || slots.1 != nil || slots.2 != nil else { return nil }
+        if ordered { return reading }
+        var result = String.UnicodeScalarView()
+        for symbol in [slots.0, slots.1, slots.2, slots.3] { if let symbol { result.append(symbol) } }
+        return String(result)
     }
     static func normalize(_ reading: String) -> String? {
         guard let ordered = orderedSymbols(reading), knownBases.contains(base(ordered)) else { return nil }
         return ordered
     }
     static func appending(_ symbol: String, to current: String) -> String? {
-        guard !current.isEmpty,
-              !knownBases.contains(base(current)),
-              let ordered = orderedSymbols(current + symbol), ordered != current + symbol else { return nil }
+        // 依序輸入是最常見的情形，先排除，不必查詞庫。
+        let typed = current + symbol
+        guard !current.isEmpty, let ordered = orderedSymbols(typed), ordered != typed,
+              !knownBases.contains(base(current)) else { return nil }
         if knownBases.contains(base(ordered)) { return ordered }
         // 已有聲調但尚不合法，只在仍能補成同一合法音節時保持待完成。
-        guard current.contains(where: { groups[3].contains($0) }),
+        guard current.unicodeScalars.contains(where: isTone),
               completableBases.contains(base(ordered)) else { return nil }
         return ordered
     }

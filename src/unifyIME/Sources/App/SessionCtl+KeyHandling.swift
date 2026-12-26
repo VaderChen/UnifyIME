@@ -16,6 +16,8 @@ extension SessionCtl {
         shiftLanguageGesture.reset()
         lastCandidateNumberKeyCode = nil
         vocabularySelectionAnchor = nil
+        // 可能換了輸入欄位。不相干的前文比沒有前文更容易選錯字。
+        recentText = RecentText()
 
         traceState("activateServer.before")
         appendRuntimeTrace("activateServer client=\(String(describing: client))")
@@ -213,6 +215,15 @@ extension SessionCtl {
 
     override func handle(_ event: NSEvent!, client: Any!) -> Bool {
         guard let event else { return false }
+        let handled = process(event, client: client)
+        if !handled, event.type == .keyDown {
+            recentText.passThrough(keyCode: event.keyCode, characters: event.characters ?? "",
+                                   modifiers: event.modifierFlags)
+        }
+        return handled
+    }
+
+    private func process(_ event: NSEvent, client: Any!) -> Bool {
         if event.type == .keyDown { lastCompositionKeyTime = .now() }
         let startedAt = isRuntimeProfilingEnabled ? DispatchTime.now().uptimeNanoseconds : 0
         var processedCharacterCount = 0
