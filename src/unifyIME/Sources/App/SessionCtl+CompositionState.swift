@@ -135,23 +135,32 @@ extension SessionCtl {
         recomputeRawSpanMerge()
     }
 
+    /// 等候停頓的混打辨識會得到的組字，不改變目前狀態。沒有等候中的辨識，或辨識後不必更動時傳回 nil。
+    func pendingMergedState() -> UnifiedCompositionState? {
+        pendingMergeWorkItem == nil ? nil : resolveRawSpans()?.materializedState
+    }
+
+    private func resolveRawSpans() -> MixedCompositionResolution? {
+        guard rawInputBuffer.unicodeScalars.contains(where: { englishMergeTriggerSet.contains($0) }) else { return nil }
+        // 前文在組字期間不變，只向應用程式讀取一次。
+        if precedingEnglish == nil, let input = client() ?? IMEUIController.shared.activeClient {
+            precedingEnglish = PrecedingEnglish(text: leftContext(of: input))
+        }
+        return MixedCompositionResolver.resolve(
+            rawBuffer: rawInputBuffer,
+            primaryTargetID: primaryTargetID,
+            primaryLanguageID: Self.traditionalChineseProvider.languageID,
+            primaryBehavior: CompositionLanguageRegistry.primary,
+            primaryState: unifiedState(),
+            primarySegments: unifiedPrediction().presentation.displayedSegments
+        )
+    }
+
     func recomputeRawSpanMerge() {
         profileRuntime("session.recomputeRawSpanMerge", details: "buffer_len=\(rawInputBuffer.count)") {
             mergedCompositionActive = false
             detectedEnglishCandidates = []
-            guard !rawInputBuffer.isEmpty else { return }
-            let shouldConsiderSecondaryMerge = rawInputBuffer.unicodeScalars.contains { englishMergeTriggerSet.contains($0) }
-            guard shouldConsiderSecondaryMerge else { return }
-            let primaryPrediction = unifiedPrediction()
-            let primarySegments = primaryPrediction.presentation.displayedSegments
-            let resolution = MixedCompositionResolver.resolve(
-                rawBuffer: rawInputBuffer,
-                primaryTargetID: primaryTargetID,
-                primaryLanguageID: Self.traditionalChineseProvider.languageID,
-                primaryBehavior: CompositionLanguageRegistry.primary,
-                primaryState: unifiedState(),
-                primarySegments: primarySegments
-            )
+            guard let resolution = resolveRawSpans() else { return }
             let analysis = resolution.analysis
             detectedEnglishCandidates = analysis.detectedEnglishCandidates
             let merge = analysis.merge
@@ -284,6 +293,7 @@ extension SessionCtl {
         state.selectedCandidateIndex = selectedCandidateIndex
         state.segmentOverrides = segmentOverrides
         state.explicitLockedKeys = explicitLockedKeys
+        state.precedingEnglish = precedingEnglish ?? .none
         return state
     }
 

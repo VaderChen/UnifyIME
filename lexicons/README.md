@@ -119,17 +119,17 @@ python3 src/unifyIME/scripts/context_usage_smoke.py
 
 ## 混打用英文詞頻
 
-混打引擎使用 wordfreq 3.0.2 的英文詞頻，估計連續字母組成英文詞的可能性。此統計表隨程式離線提供。重建使用上游語料，輸入測試的例句與答案均不參與建表。[wordfreq 3.0.2](https://doi.org/10.5281/zenodo.7199437)
+混打引擎使用 wordfreq 3.0.2 的英文詞頻，估計連續字母組成英文詞的可能性。此統計表隨程式離線提供。除了常用詞，也收錄由已收錄的詞連成的較少見詞和名稱，例如 otterbox 和 imovie，避免打字時被拆成幾個詞；詞庫裡分開寫的詞組不收。重建使用上游語料，輸入測試的例句與答案均不參與建表。[wordfreq 3.0.2](https://doi.org/10.5281/zenodo.7199437)
 
 原始統計由 Robyn Speer 等人彙整多種語料，資料採 CC BY-SA 4.0。衍生資源 `mixed_english_usage.json` 保留來源標示並使用相同授權。各語料的貢獻者與授權詳見上游清單。[wordfreq 資料來源與授權](https://github.com/rspeer/wordfreq/blob/v3.0.2/README.md#license) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
-下載指定版本的英文資料檔，核對 SHA-256 為 `dffae8066b78dce0a6667cf5f58e567054f902674667090a7ac8a8a44628b05c`，然後在專案根目錄重建。[固定版本英文詞頻檔](https://raw.githubusercontent.com/rspeer/wordfreq/372f6dbb3bd2ad4b675a3b18b94d44d0dd5fea8b/wordfreq/data/large_en.msgpack.gz)
+下載指定版本的英文資料檔，核對 SHA-256 為 `dffae8066b78dce0a6667cf5f58e567054f902674667090a7ac8a8a44628b05c`，先建好下節的 `mixed_english_context.tsv`，再於專案根目錄重建。[固定版本英文詞頻檔](https://raw.githubusercontent.com/rspeer/wordfreq/372f6dbb3bd2ad4b675a3b18b94d44d0dd5fea8b/wordfreq/data/large_en.msgpack.gz)
 
 ```sh
 python3 src/englishIME/scripts/build_mixed_english_usage.py large_en.msgpack.gz src/englishIME/Resources/mixed_english_usage.json
 ```
 
-一般英文的詞頻低估了中文文章常用的 AI、GPU 等縮寫。`mixed_english_context.tsv` 另外記錄繁體中文文章裡夾用的英文詞，以及各詞出現在幾篇文章。資料取自 [agentlans/traditional-chinese](https://huggingface.co/datasets/agentlans/traditional-chinese) 的第 8、24 分片，沿用 [ODC Attribution 1.0](https://opendatacommons.org/licenses/by/1-0/)，分片雜湊值見[長句字元條件機率](#長句字元條件機率)。至少出現在三篇文章的詞才收錄。網址、檔名與產品編號中的片段不計，分開寫比合寫常見的詞也不收合寫。
+一般英文的詞頻低估了中文文章常用的 AI、GPU 等縮寫。`mixed_english_context.tsv` 另外記錄繁體中文文章裡夾用的英文詞，以及各詞出現在幾篇文章。資料取自 [agentlans/traditional-chinese](https://huggingface.co/datasets/agentlans/traditional-chinese) 的第 8、24 分片，沿用 [ODC Attribution 1.0](https://opendatacommons.org/licenses/by/1-0/)，分片雜湊值見[長句字元條件機率](#長句字元條件機率)。至少出現在三篇文章的詞才收錄。中間有大寫的詞本來就是連寫的名稱，例如 AirPods，只要一篇就收錄，文章數最多記為 2；這些列只用來認得名稱，不計入總數。網址、檔名與產品編號中的片段不計，分開寫比合寫常見的詞也不收合寫。
 
 ```sh
 python3 src/englishIME/scripts/build_mixed_english_context.py \

@@ -10,6 +10,7 @@ extension SessionCtl {
 
     func extendVocabularySelection(towardEnd: Bool, boundary: Bool, client: Any!) -> Bool {
         completePendingRecognition()
+        adoptPreviewedSplit()
         guard !basicCandidateWindowRequested, currentReading.isEmpty else { return true }
         let cursor = currentCompositionCursorIndex()
         let anchor = vocabularySelectionAnchor ?? cursor

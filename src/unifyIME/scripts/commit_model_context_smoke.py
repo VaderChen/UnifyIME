@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用小型亂序計數表比對模型搜尋與原始平滑公式，不必下載權重。"""
+"""用小型亂序計數表比對模型搜尋與直接計算的平滑公式，不必下載權重。"""
 import math
 from pathlib import Path
 from random import Random
@@ -12,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "CommitModel/worker
 from lattice import CharacterContext
 
 
-def reference(counts, total, gram):
+def reference(rows, total, gram):
+    """每多看一個前文字，就把沒收錄的次數和後接字種數的兩倍分給較短的前文。"""
+    counts = dict(rows)
     probability = (counts.get(gram & 0xffff, 0) + 0.1) / total
     for length in range(2, 5):
         key = gram & ((1 << (16 * length)) - 1)
@@ -20,9 +22,11 @@ def reference(counts, total, gram):
         if not prefix:
             break
         count = counts.get(prefix, 0)
-        if count:
-            prior = 8 + 1.8 * math.sqrt(count)
-            probability = (counts.get(key, 0) + prior * probability) / (count + prior)
+        if not count:
+            break
+        followers = [value for other, value in rows if other >> 16 == prefix]
+        shared = max(count - sum(followers), 0) + 2 * len(followers) + 1
+        probability = (counts.get(key, 0) + shared * probability) / (sum(followers) + shared)
     return math.log(probability)
 
 
@@ -51,7 +55,7 @@ class CharacterContextTests(unittest.TestCase):
         # 混合命中、缺字和不同階數的回退，確認重複鍵與上界。
         for gram in grams + [key ^ 0xff for key in grams]:
             self.assertEqual(context.count(gram), counts.get(gram, 0))
-            self.assertEqual(context.log_probability(gram), reference(counts, total, gram))
+            self.assertEqual(context.log_probability(gram), reference(rows, total, gram))
 
     def test_missing_low_group(self):
         with tempfile.TemporaryDirectory() as directory:

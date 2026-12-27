@@ -9,6 +9,7 @@ from language import Pace
 
 CLS, SEP, MASK, UNKNOWN = 101, 102, 103, 100
 LEFT = 24
+RIGHT = 16
 FLOOR = -9.0
 TINY = 1e-12
 PACE = 1  # 每幾層送出一次運算
@@ -16,6 +17,9 @@ PACE = 1  # 每幾層送出一次運算
 
 class Encoder:
     """以 MLX 量化權重執行的中文 BERT，輸入另加每個音節的讀音向量。"""
+
+    def check(self):
+        """計算途中呼叫，可引發例外來放棄計算。由 CommitRanker 換成實際的檢查。"""
 
     def __init__(self, path):
         self.w, meta = mx.load(str(path), return_metadata=True)
@@ -37,7 +41,7 @@ class Encoder:
         batch, width = ids.shape
         sound = self.embed('readings', readings) * (readings > 0)[..., None]
         x = self.norm('embed', self.embed('words', ids) + self.w['positions'][:width] + sound)
-        pace = Pace(PACE)
+        pace = Pace(PACE, self.check)
         for layer in range(12):
             name = f'{layer}.'
             qkv = self.linear(name+'qkv', x).reshape(batch, width, 3, 12, 64)
@@ -55,7 +59,7 @@ class Encoder:
 
 
 class SyllableContext:
-    """遮住的音節只看讀音，其餘位置同時看讀音及目前的字。左文只看字。"""
+    """遮住的音節只看讀音，其餘位置同時看讀音及目前的字。左文和右文只看字。"""
 
     def __init__(self, model, vocabulary, readings, singles):
         self.model = Encoder(model)
@@ -83,23 +87,27 @@ class SyllableContext:
         values -= np.logaddexp.reduce(values)
         return dict(zip(chars, values.tolist()))
 
-    def infer(self, left, readings, texts, positions):
+    def outside(self, text):
+        return [self.vocab.get(char.lower(), UNKNOWN) for char in text]
+
+    def infer(self, left, right, readings, texts, positions):
         """texts 的每列以 None 表示遮住的位置，positions 為各列要計算的位置。"""
-        context = [CLS, *(self.vocab.get(char.lower(), UNKNOWN) for char in left[-LEFT:])]
+        context = [CLS, *self.outside(left.replace(' ', '')[-LEFT:])]
+        after = [*self.outside(right.replace(' ', '')[:RIGHT]), SEP]
         first = len(context)
         sounds = [self.readings.get(reading, 0) for reading in readings]
-        ids = [[*context, *(MASK if char is None else self.vocab.get(char, UNKNOWN) for char in text), SEP]
+        ids = [[*context, *(MASK if char is None else self.vocab.get(char, UNKNOWN) for char in text), *after]
                for text in texts]
         # 遮住與看得見的位置各用一組讀音向量。
         spoken = [[0] * first + [sound + self.size if sound and char is not None else sound
-                                 for sound, char in zip(sounds, text)] + [0] for text in texts]
+                                 for sound, char in zip(sounds, text)] + [0] * len(after) for text in texts]
         rows = [row for row, columns in enumerate(positions) for _ in columns]
         columns = [first + column for columns in positions for column in columns]
         logits = np.array(self.model.logits(*map(mx.array, (ids, spoken, rows, columns))))
         values = iter(logits)
         return [[self.distribution(readings[column], next(values)) for column in columns] for columns in positions]
 
-    def posterior(self, left, readings, fixed=None):
+    def posterior(self, left, readings, fixed=None, right=''):
         """整句同時遮住。fixed 為只接受原組字的位置。讀音沒有合法單字時傳回 None。"""
         fixed = fixed or {}
         free = [i for i in range(len(readings)) if i not in fixed]
@@ -108,19 +116,19 @@ class SyllableContext:
         if not free:
             return [{fixed[i]: 0.0} for i in range(len(readings))]
         text = [fixed.get(i) for i in range(len(readings))]
-        answers = iter(self.infer(left, readings, [text], [free])[0])
+        answers = iter(self.infer(left, right, readings, [text], [free])[0])
         return [{fixed[i]: 0.0} if i in fixed else next(answers) for i in range(len(readings))]
 
-    def look(self, left, readings, words, free):
+    def look(self, left, readings, words, free, right=''):
         """看得見整個候選時，各候選在 free 各位置的預測。"""
-        return self.infer(left, readings, words, [free] * len(words)) if words and free else [[]] * len(words)
+        return self.infer(left, right, readings, words, [free] * len(words)) if words and free else [[]] * len(words)
 
-    def visible(self, left, readings, words, fixed=(), seen=None):
+    def visible(self, left, readings, words, fixed=(), seen=None, right=''):
         """看得見整個候選時的預測總分。seen 為已算過的候選及其預測。"""
         free = [i for i in range(len(readings)) if i not in fixed]
         rows = dict(seen or {})
         unseen = [word for word in words if word not in rows]
-        rows.update(zip(unseen, self.look(left, readings, unseen, free)))
+        rows.update(zip(unseen, self.look(left, readings, unseen, free, right)))
         return [total(rows[word], [word[i] for i in free]) for word in words]
 
 

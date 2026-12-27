@@ -18,6 +18,8 @@ struct UnifiedCompositionState {
     var automaticLockedKeys = Set<CompositionSegmentKey>()
     var readingRawInputs: [String] = []
     var pendingRawInput = ""
+    /// 前文中的英文詞和詞組。判斷同一串按鍵是中文還是英文時參考。
+    var precedingEnglish = PrecedingEnglish.none
 
     var protectedKeys: Set<CompositionSegmentKey> {
         if explicitLockedKeys.isEmpty { return automaticLockedKeys }

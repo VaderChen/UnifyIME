@@ -190,7 +190,8 @@ private enum MixedEnglishContext {
                   let count = Int(String(decoding: line[line.index(after: tab)...], as: UTF8.self)) else { continue }
             documents[String(decoding: line[..<tab], as: UTF8.self)] = count
         }
-        return (documents, Double(max(1, documents.values.reduce(0, +))))
+        // 未滿三篇的列只用來認得連寫的名稱，不計入總數，其他詞的機率才不會因此降低。
+        return (documents, Double(max(1, documents.values.reduce(0) { $1 < 3 ? $0 : $0 + $1 })))
     }()
 
     static func logProbability(for word: String) -> Double? {

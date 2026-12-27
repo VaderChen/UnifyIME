@@ -4,6 +4,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 from pathlib import Path
 
 # 使用上游發行的 MessagePack 解碼器；相同資料可在含 pip 的離線系統重建。
@@ -41,12 +42,23 @@ def include(word, frequency, frequencies, aliases):
     return False
 
 
+def is_joined_name(word, frequency, included, phrases):
+    """由已收錄的詞連成、較少見的詞和名稱，例如 otterbox 和 imovie。沒有收錄時會被拆成幾個詞，
+    或把第一個字母當成注音。詞庫裡分開寫的詞組不收。"""
+    if not (frequency >= 150 and 5 <= len(word) <= 16 and word.isascii() and word.isalpha() and word.islower()):
+        return False
+    return word not in phrases and (word[1:] in included or any(
+        word[:i] in included and word[i:] in included for i in range(3, len(word) - 2)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="wordfreq v3.0.2 的 large_en.msgpack.gz")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--lexicon", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "Resources" / "english_words.tsv")
+    resources = Path(__file__).resolve().parents[1] / "Resources"
+    parser.add_argument("--lexicon", type=Path, default=resources / "english_words.tsv")
+    parser.add_argument("--context", type=Path, default=resources / "mixed_english_context.tsv",
+                        help="build_mixed_english_context.py 的輸出，須先建好")
     args = parser.parse_args()
     source = args.source.read_bytes()
     if hashlib.sha256(source).hexdigest() != SHA256:
@@ -56,22 +68,31 @@ def main():
         parser.error("無法辨識上游詞頻格式")
     lexicon = args.lexicon.read_bytes()
     aliases = set()
+    phrases = set()
     for line in lexicon.decode("utf-8").splitlines():
         fields = line.split("\t", 2)
         if len(fields) == 3 and fields[0] != fields[1].lower():
             aliases.add(fields[0])
+        if len(fields) >= 2 and re.search("[ -]", fields[1]):
+            phrases.add(re.sub("[^a-z]", "", fields[1].lower()))
     freq = {word: 900 - i for i, bucket in enumerate(buckets) for word in bucket}
-    groups = {str(900 - i): sorted(w for w in bucket if include(w, 900 - i, freq, aliases))
-              for i, bucket in enumerate(buckets)}
+    words = {word for word, frequency in freq.items() if include(word, frequency, freq, aliases)}
+    context = args.context.read_bytes()
+    # 未滿三篇的列是連寫的名稱，不當作組成名稱的詞。
+    known = words | {word for word, count in (line.split("\t") for line in context.decode("utf-8").splitlines())
+                     if int(count) >= 3}
+    words |= {word for word, frequency in freq.items() if is_joined_name(word, frequency, known, phrases)}
+    groups = {str(900 - i): sorted(words.intersection(bucket)) for i, bucket in enumerate(buckets)}
     data = {
         "format": 1,
         "source": SOURCE,
         "source_sha256": SHA256,
         "lexicon_sha256": hashlib.sha256(lexicon).hexdigest(),
+        "context_sha256": hashlib.sha256(context).hexdigest(),
         "attribution": "Robyn Speer et al., wordfreq v3.0.2 (2022), doi:10.5281/zenodo.7199437",
         "credits": "https://github.com/rspeer/wordfreq/blob/v3.0.2/README.md#license",
         "license": "https://creativecommons.org/licenses/by-sa/4.0/",
-        "changes": "Filtered ASCII spellings by length, attested frequency and derivational support; frequencies expressed as 100 times Zipf.",
+        "changes": "Filtered ASCII spellings by length, attested frequency, derivational support and composition from included words; frequencies expressed as 100 times Zipf.",
         "frequencies": {k: v for k, v in groups.items() if v},
     }
     args.output.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")

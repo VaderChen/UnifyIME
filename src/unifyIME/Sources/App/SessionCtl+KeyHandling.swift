@@ -18,6 +18,7 @@ extension SessionCtl {
         vocabularySelectionAnchor = nil
         // 可能換了輸入欄位。不相干的前文比沒有前文更容易選錯字。
         recentText = RecentText()
+        precedingEnglish = nil
 
         traceState("activateServer.before")
         appendRuntimeTrace("activateServer client=\(String(describing: client))")
@@ -85,6 +86,7 @@ extension SessionCtl {
             pushCompositionUndoSnapshot()
             finalizePendingReadingForCommit()
         }
+        adoptPreviewedSplit()
         let snap = snapshot()
         let count = snap.candidateEntries.count
         guard count > 0 else { return }
@@ -204,6 +206,7 @@ extension SessionCtl {
             vocabularySelectionAnchor = nil
             pushCompositionUndoSnapshot()
             completePendingRecognition()
+            adoptPreviewedSplit()
             basicCandidateWindowRequested = false
             handleDeleteForward()
             updateMarkedText(client)
@@ -331,6 +334,7 @@ extension SessionCtl {
             guard hasComposition else { return false }
             pushCompositionUndoSnapshot()
             completePendingRecognition()
+            adoptPreviewedSplit()
             basicCandidateWindowRequested = false
             handleDeleteForward()
             updateMarkedText(client)
@@ -364,6 +368,7 @@ extension SessionCtl {
             if hasComposition {
                 // 先取得重播後狀態，避免移動時套回尚未更新的舊快照。
                 completePendingRecognition()
+                adoptPreviewedSplit()
                 let keyCode = Int(event.keyCode)
                 func move(_ state: inout UnifiedCompositionState) -> Bool {
                     if keyCode == 115 || keyCode == 119 {
@@ -422,6 +427,7 @@ extension SessionCtl {
             } else {
                 // No pending reading → confirm current segment's top candidate and advance.
                 completePendingRecognition()
+                adoptPreviewedSplit()
                 let result = applyCandidateSelection(index: snapshot().selectedCandidateIndex,
                     advance: true, learnSelection: wasPanelOpen)
                 if result == .confirmedAndReachedEnd {
@@ -444,6 +450,7 @@ extension SessionCtl {
             guard hasComposition else { return false }
             pushCompositionUndoSnapshot()
             completePendingRecognition()
+            adoptPreviewedSplit()
             basicCandidateWindowRequested = false
             traceState("backspace.before")
             // 中間輸入時 readings 只有左側前綴，右側仍保存在 trailingReadings。
@@ -473,6 +480,7 @@ extension SessionCtl {
             guard hasComposition else { return false }
             pushCompositionUndoSnapshot()
             completePendingRecognition()
+            adoptPreviewedSplit()
             basicCandidateWindowRequested = false
             handleDeleteForward()
             updateMarkedText(client)

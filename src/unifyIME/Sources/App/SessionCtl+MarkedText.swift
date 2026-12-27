@@ -176,6 +176,7 @@ extension SessionCtl {
 
     func clearMarkedText(_ client: Any!) {
         cancelCommitModelPreparation()
+        precedingEnglish = nil
         traceState("clearMarkedText.before")
         basicCandidateWindowRequested = false
         guard let input = client as? IMKTextInput else { return }

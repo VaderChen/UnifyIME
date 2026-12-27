@@ -63,7 +63,8 @@ enum MixedCompositionResolver {
         var changes: [(range: Range<Int>, inputs: [String])] = []
         var first = start
         for index in start...end where index == end || !isChinese(index) {
-            if first < index, let split = MixedSegmentation.syllables(in: Array(inputs[first..<index])) {
+            if first < index, let split = MixedSegmentation.syllables(in: Array(inputs[first..<index]),
+                                                                    preceding: state.precedingEnglish) {
                 changes.append((first..<index, split))
             }
             first = index + 1
@@ -89,6 +90,77 @@ enum MixedCompositionResolver {
             coveredRawLength: rawBuffer.count, fullCoverage: true)
         return MixedCompositionResolution(analysis: MixedMergeAnalysis(merge: merge,
             detectedEnglishCandidates: resolution.analysis.detectedEnglishCandidates), materializedState: state)
+    }
+
+    /// 同一串按鍵分數接近的其他切法，供本機模型依整句內容挑選。score 是與目前切法的分數差。
+    /// 標點和人工確認過的範圍維持原狀，兩側分開比較。
+    static func alternatives(to state: UnifiedCompositionState) -> [(state: UnifiedCompositionState, score: Double)] {
+        let readings = state.allReadings
+        let inputs = state.sourceInputs
+        guard state.currentReading.isEmpty, inputs.count == readings.count else { return [] }
+        let confirmed = Set(state.explicitLockedKeys.flatMap { $0.start..<($0.start + $0.length) })
+        /// nil 表示不能更動，空陣列是語言間的空格。
+        func units(at index: Int) -> [MixedSegmentation.Unit]? {
+            guard !confirmed.contains(index) else { return nil }
+            if state.automaticLockedKeys.contains(CompositionSegmentKey(start: index, length: 1, reading: readings[index])) {
+                return inputs[index].isEmpty ? [] : [MixedSegmentation.Unit(keys: inputs[index], isEnglish: true)]
+            }
+            guard SessionCtl.mapKeySequence(inputs[index].trimmingCharacters(in: .whitespaces)) == readings[index] else { return nil }
+            return [MixedSegmentation.Unit(keys: inputs[index], isEnglish: false)]
+        }
+        typealias Change = (range: Range<Int>, units: [MixedSegmentation.Unit])
+        var choices: [(changes: [Change], score: Double)] = [([], 0)]
+        var index = 0
+        while index < readings.count {
+            var end = index
+            var current: [MixedSegmentation.Unit] = []
+            while end < readings.count, let unit = units(at: end) { current += unit; end += 1 }
+            let range = index..<end
+            index = end + 1
+            let options = MixedSegmentation.alternatives(to: current, preceding: state.precedingEnglish)
+            guard let base = options.first(where: { $0.units == current })?.score else { continue }
+            let changes = options.filter { $0.units != current }
+            choices = Array((choices + choices.flatMap { choice in
+                changes.map { (choice.changes + [(range, $0.units)], choice.score + $0.score - base) }
+            }).sorted { $0.score > $1.score }.prefix(2 * MixedSegmentation.alternativeLimit))
+        }
+        return choices.filter { !$0.changes.isEmpty }.prefix(MixedSegmentation.alternativeLimit - 1).map { choice in
+            var result = state
+            result.readings = readings
+            result.trailingReadings = []
+            for change in choice.changes.reversed() { replace(change.range, with: change.units, in: &result) }
+            // 游標後方不變。
+            result.compositionCursorIndex = max(0, result.readings.count - readings.count + state.currentCompositionCursorIndex())
+            result.rawReadingSymbols = SessionCtl.readingSymbols(result.readings)
+            return (result, choice.score)
+        }
+    }
+
+    private static func replace(_ range: Range<Int>, with units: [MixedSegmentation.Unit], in state: inout UnifiedCompositionState) {
+        var readings: [String] = []
+        var inputs: [String] = []
+        var english: [CompositionSegmentKey: String] = [:]
+        func append(_ text: String, _ input: String) {
+            english[CompositionSegmentKey(start: range.lowerBound + readings.count, length: 1, reading: text)] = text
+            readings.append(text)
+            inputs.append(input)
+        }
+        for (index, unit) in units.enumerated() {
+            if index > 0, unit.isEnglish || units[index - 1].isEnglish { append(" ", "") }
+            if unit.isEnglish {
+                let surface = EnglishIMEEngine.mixedEnglishEvidence(for: unit.keys)?.surface ?? unit.keys
+                append(EnglishIMEEngine.hasSameLetters(unit.keys, surface) ? surface : unit.keys, unit.keys)
+            } else {
+                readings.append(SessionCtl.mapKeySequence(unit.keys.trimmingCharacters(in: .whitespaces)) ?? "")
+                inputs.append(unit.keys)
+            }
+        }
+        state.rebaseOverrides(replacing: range, insertedCount: readings.count, insertedRawInputs: inputs)
+        state.readings.replaceSubrange(range, with: readings)
+        for (key, text) in english {
+            state.segmentOverrides[key] = text
+            state.automaticLockedKeys.insert(key)
+        }
     }
 
     private static func resolveLanguages(
@@ -306,15 +378,27 @@ enum MixedCompositionResolver {
     /// 逐段判斷只看英文詞附近。再以整串按鍵的中英詞頻檢查一次，明顯較合理時才更換英文範圍。
     private static func resegment(_ analysis: inout MixedMergeAnalysis, rawBuffer: String, primaryTargetID: String,
         window: (state: UnifiedCompositionState, range: Range<Int>, rawStart: Int)?) -> Bool {
-        guard let window, let englishTargetID = CompositionLanguageRegistry.targets.first(where: { $0.id == "english-ime" })?.id,
-              // 注音順序更正過的音節無法直接對照按鍵。
-              zip(window.state.sourceInputs[window.range], window.state.allReadings[window.range]).allSatisfy({ raw, reading in
-                  SessionCtl.mapKeySequence(raw.trimmingCharacters(in: .whitespaces)) == reading
-              }) else { return false }
+        guard let window, let englishTargetID = CompositionLanguageRegistry.targets.first(where: { $0.id == "english-ime" })?.id
+        else { return false }
+        // 注音順序更正過的音節無法直接對照按鍵，只有更換前後都是英文時才不受影響。
+        var reordered: [Range<Int>] = []
+        var offset = 0
+        for (raw, reading) in zip(window.state.sourceInputs[window.range], window.state.allReadings[window.range]) {
+            if SessionCtl.mapKeySequence(raw.trimmingCharacters(in: .whitespaces)) != reading {
+                reordered.append(offset..<(offset + raw.count))
+            }
+            offset += raw.count
+        }
+        func coversReordered(_ english: [Range<Int>]) -> Bool {
+            reordered.allSatisfy { $0.allSatisfy { key in english.contains { $0.contains(key) } } }
+        }
         // 有一段中文無法組成時，逐段判斷的結果不會採用，實際上等於整串當成中文。
         let current = analysis.merge.fullCoverage
             ? analysis.merge.coverages.filter { $0.targetID == englishTargetID }.map { $0.start..<$0.end } : []
-        guard let ranges = MixedSegmentation.englishRanges(in: rawBuffer, replacing: current) else { return false }
+        guard coversReordered(current),
+              let ranges = MixedSegmentation.englishRanges(in: rawBuffer, replacing: current,
+                                                           preceding: window.state.precedingEnglish),
+              coversReordered(ranges) else { return false }
         let characters = Array(rawBuffer)
         var coverages: [RawSpanCoverage] = []
         var cursor = 0
@@ -381,6 +465,7 @@ enum MixedCompositionResolver {
             }
             let chunk = String(characters[offset..<end])
             var local = UnifiedCompositionState()
+            local.precedingEnglish = primaryState.precedingEnglish
             primaryBehavior.feed(token: chunk, state: &local)
             let result = resolve(rawBuffer: chunk, primaryTargetID: primaryTargetID,
                 primaryLanguageID: primaryLanguageID, primaryBehavior: primaryBehavior,

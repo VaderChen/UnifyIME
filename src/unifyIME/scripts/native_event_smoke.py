@@ -54,6 +54,11 @@ injected = r'''
                 }
                 let client = NativeProbeClient()
                 let ctl = SessionCtl(server: nil, delegate: nil, client: nil)!
+                if let left = row["left"] as? String {
+                    IMEUIController.shared.activate(client: client, selectionHandler: ctl)
+                    ctl.recentText.append(left)
+                }
+                defer { IMEUIController.shared.deactivate() }
                 var states: [[String: Any]] = []
                 var chosenText = ""
                 func state(_ action: String, _ handled: Bool) -> [String: Any] {
@@ -351,6 +356,24 @@ for mode in ["left", "right"]:
         dict(row_id=f'candidate-inactive-{mode}', mode=mode,
             keys=['raw:g', 'page-down', 'raw:4', 'enter'], expected='是'),
     ])
+# 前文出現過的英文詞，再打一次時優先判為英文，但不拆開其他英文詞。
+rows.extend([
+    dict(row_id='preceding-english-repeated', left='先比較 BJT 的特性。',
+        keys=['raw:y94bjt2k72u04xj4', 'flush', 'enter'], expected='在 bjt 的電路'),
+    dict(row_id='preceding-english-immediate', left='先比較 BJT 的特性。',
+        keys=['raw:y94bjt2k72u04xj4', 'enter'], expected='在 bjt 的電路'),
+    dict(row_id='preceding-english-longer-word', left='把 wi 和 fi 分開寫。',
+        keys=['raw:g3m/4wifi', 'flush', 'enter'], expected='使用 wifi'),
+    dict(row_id='preceding-english-phrase', left='新機採用 Kaby Lake 處理器。',
+        keys=['raw:g3m/4kabylake', 'flush', 'enter'], expected='使用 kaby lake'),
+    dict(row_id='preceding-english-name', left='把 AirTag 掛在背包上。',
+        keys=['raw:g3m/4airtag', 'flush', 'enter'], expected='使用 airtag'),
+    dict(row_id='preceding-english-common-word', left='先 log in to 主機。',
+        keys=['raw:g3m/4into', 'flush', 'enter'], expected='使用 into'),
+])
+# 第一次出現的連寫名稱不拆開，開頭的字母不當成注音。通常分開寫的詞組仍分開。
+rows.extend(dict(row_id=f'joined-name-{word}', keys=[f'raw:g3m/4{word}', 'flush', 'enter'], expected=f'使用 {expected}')
+            for word, expected in (('otterbox', 'otterbox'), ('imovie', 'imovie'), ('googlemaps', 'google maps')))
 # 同一組文章按鍵亦通過實際事件路徑。兩種節奏在 Enter 時都應提交同樣的正文。
 mixed_cases = [case for case in article.load_cases() if case['tier'] == 'exploratory']
 chinese_raw, unresolved = article.build_chinese_raw_map(mixed_cases, OUT/'UnifyIMEIsolated')
@@ -402,6 +425,15 @@ if options.model_app:
         dict(row_id='idle-short', preview_ms=500, keys=preview_keys + ['wait-model', 'wait', 'enter']),
         dict(row_id='idle-off', preview_ms=0, keys=preview_keys + ['wait-preview', 'enter']),
         dict(row_id='idle-edit', keys=preview_keys + ['wait', 'backspace', 'wait-preview']),
+        # 停頓辨識前，ios 仍顯示成注音，但應該已經用辨識後的組字開始預測。
+        dict(row_id='commit-model-before-pause', keys=['raw:iosvu4wj/3', 'turn', 'enter']),
+        # 「的ai能」的按鍵也可以是「的摸能」。預覽換成英文後，開關選字窗不能跳回原來的切法。
+        dict(row_id='commit-model-split', keys=['raw:fu;62842k7ais/6xu4', 'flush', 'wait-model', 'enter']),
+        dict(row_id='commit-model-split-edit',
+             keys=['raw:fu;62842k7ais/6xu4', 'flush', 'wait', 'wait-preview', 'down', 'esc', 'wait-model', 'enter']),
+        # 「ul認證」的按鍵也是「要認證」。前文提過 UL 時交給模型比較。
+        dict(row_id='commit-model-preceding-english', left='產品取得 UL 標章。',
+             keys=['raw:wj/ eji4ulbp45/4', 'flush', 'wait-model', 'enter'], expected='通過 ul 認證'),
         dict(row_id='commit-model-manual-lock',
              keys=['raw:su3cl3wu0fu4', 'down', 'choose-alternative', 'wait', 'enter', 'enter']),
     ]
@@ -415,12 +447,15 @@ summary=[]
 for row in rows:
     states=actual[row['row_id']]['states']; last=states[-1]
     if row['row_id'] in ('commit-model-asynchronous', 'commit-model-punctuation', 'commit-model-own-context',
-                         'commit-model-moved-context'):
+                         'commit-model-moved-context', 'commit-model-preceding-english'):
         prepared = next(s for s in states if s['action']=='wait-model')
         passed = prepared['model_prepared'] and last['committed']==row['expected'] and not last['has_composition']
     elif row['row_id'] == 'commit-model-immediate':
         # 音節打完後，不等停頓就開始預測。
         passed = next(s for s in states if s['action']=='turn')['model_requested'] and last['committed'] == '你好'
+    elif row['row_id'] == 'commit-model-before-pause':
+        waiting = next(s for s in states if s['action']=='turn')
+        passed = ('ios' not in waiting['visible'] and waiting['model_requested'] and last['committed'] == 'ios 系統')
     elif row['row_id'] == 'idle-edit':
         passed = last['visible'] != '麻煩再等我一下' and last['has_composition'] and not last['committed']
     elif row['row_id'].startswith('idle-'):
@@ -432,6 +467,10 @@ for row in rows:
                   and last['committed'] == corrected and not last['has_composition'])
         if row['row_id'] == 'idle-default':
             passed = passed and states[2]['visible'] == initial['visible']
+    elif row['row_id'].startswith('commit-model-split'):
+        opened = next((s for s in states if s['action'] == 'down'), None)
+        passed = ('ai' not in states[1]['text'] and last['committed'] == '強大的 ai 能力' and not last['has_composition']
+                  and (opened is None or opened['window_requested'] and opened['text'] == '強大的 ai 能力'))
     elif row['row_id'] == 'commit-model-manual-lock':
         chosen = next(s for s in states if s['action']=='choose-alternative')
         passed = bool(chosen['chosen']) and chosen['chosen'] in last['committed'] and not last['model_prepared']

@@ -117,9 +117,13 @@ final class SessionCtl: IMKInputController, CandidateSelectionHandler {
     var pendingCommitModelPreparation: DispatchWorkItem?
     var lastCompositionKeyTime: DispatchTime?
     var pendingModelPreview: DispatchWorkItem?
+    /// 預覽採用另一種切法時，該切法的讀音。
+    var previewedSplit: [String]?
     var preparedCommitModel: CommitModel.Ticket?
     var preparedReadingCount = 0
     var recentText = RecentText()
+    /// 這次組字之前的英文詞。組字期間不變，只讀取一次。
+    var precedingEnglish: PrecedingEnglish?
     var cachedRawInputBuffer: String?
     var compositionUndoStack: [CompositionUndoSnapshot] = []
     var rawInputBuffer: String {

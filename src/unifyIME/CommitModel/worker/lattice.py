@@ -7,6 +7,7 @@ import math
 import mmap
 import re
 import struct
+from typing import NamedTuple
 import zlib
 
 import numpy as np
@@ -14,6 +15,10 @@ import numpy as np
 BOUNDARY = 1
 HISTORY = 0xffffffffffff
 MISSING = -7.0  # 後驗未列出的字
+SWAP_LENGTH = 4     # 換成同音詞時，詞的最大長度
+SWAP_BEHIND = 8.0  # 比原來的詞低這麼多分的不換，以免破壞沒有疑問的部分
+SWAP_SOUND = 0.5   # 換詞時，讀音語境分數相對於字元統計的比重
+SWAP_FLOOR = -6.0  # 詞中各字的最低分。整句遮住時，常有一個字因看不到旁邊的字而分數過低
 PREFIX_MASKS = (0xffff, 0xffffffff, HISTORY)
 HAN = re.compile(r'[\u3400-\u9fff]+')
 TONES = 'ˊˇˋ˙'
@@ -144,9 +149,10 @@ class CharacterContext:
         self.counts = memoryview(np.minimum(counts, 255).astype(np.uint8))
         start, stop = self.group_range(0)
         stop = bisect_left(self.keys, 1 << 16, start, stop)
-        self.unigrams = [0.1 / self.total] * (1 << 16)
+        unigrams = np.full(1 << 16, 0.1 / self.total)
         for i in range(start, stop):
-            self.unigrams[self.keys[i]] = (self.count_at(i) + 0.1) / self.total
+            unigrams[self.keys[i]] = (self.count_at(i) + 0.1) / self.total
+        self.unigrams = memoryview(unigrams)
 
     def count_at(self, index):
         value = self.counts[index]
@@ -168,15 +174,21 @@ class CharacterContext:
 
     @lru_cache(maxsize=8192)
     def followers(self, prefix):
+        """傳回前文之後出現過的字在計數表中的範圍，以及分給較短前文的次數。"""
         count = self.count(prefix)
         if not count:
             return None
-        prior = 8 + 1.8 * math.sqrt(count)
         start, stop = self.group_range(prefix >> 16)
         base = (prefix & 0xffff) << 16
         start = bisect_left(self.keys, base, start, stop)
         stop = bisect_right(self.keys, base | 0xffff, start, stop)
-        return base, start, stop, prior, count + prior
+        counts = np.asarray(self.counts[start:stop])
+        known = int(counts.sum(dtype=np.int64))
+        known += sum(self.large_counts[start + i] - 255 for i in np.flatnonzero(counts == 255).tolist())
+        # 計數表不收錄太少見的組合。前文出現的次數扣掉收錄的次數，就是沒收錄的部分。
+        # 後面接過的字越多種，也越可能接沒看過的字。
+        prior = max(count - known, 0) + 2 * (stop - start) + 1
+        return base, start, stop, prior, known + prior
 
     @lru_cache(maxsize=8192)
     def transitions(self, history):
@@ -187,8 +199,10 @@ class CharacterContext:
             if not prefix:
                 break
             entry = self.followers(prefix)
-            if entry is not None:
-                result.append(entry)
+            if entry is None:
+                # 計數表收錄較長的字串時，必定也收錄它的結尾，不必再查更長的前文。
+                break
+            result.append(entry)
         return result
 
     @lru_cache(maxsize=32_768)
@@ -201,6 +215,21 @@ class CharacterContext:
             count = self.count_at(i) if i >= start and self.keys[i] == key else 0
             value = (count + prior * value) / denominator
         return math.log(value)
+
+    @lru_cache(maxsize=2048)
+    def log_probabilities(self, history, chars):
+        """一次算出同一前文之後各字的分數，與逐字呼叫 log_probability 相同。"""
+        codes = np.frombuffer(chars.encode('utf-16-le'), np.uint16)
+        values = np.asarray(self.unigrams)[codes]
+        for base, start, stop, prior, denominator in self.transitions(history):
+            counts = np.zeros(len(codes))
+            if start < stop:
+                keys, wanted = np.asarray(self.keys[start:stop]), base | codes.astype(np.uint32)
+                at = np.searchsorted(keys, wanted, side='right') - 1
+                for i in np.flatnonzero(keys[at] == wanted).tolist():
+                    counts[i] = self.count_at(start + int(at[i]))
+            values = (counts + prior * values) / denominator
+        return np.log(values)
 
 
 class TitleIndex:
@@ -290,30 +319,48 @@ def compatible(word, phones, singles):
     return len(key) not in positions
 
 
+class Search(NamedTuple):
+    """搜尋的設定。"""
+    sound: float     # 讀音語境分數相對於字元統計的比重
+    margin: float    # 同一段讀音中，比最好的字詞低這麼多分的不再考慮
+    width: int       # 每一步保留的句數
+
+
 class LatticePaths:
     """結合詞庫、字元統計及注音後驗，搜尋合法的整句候選。"""
-    MARGIN = 12.0     # 同一段讀音中，比最好的字詞低這麼多分的不再考慮
 
-    def __init__(self, context, dictionary, weight, width):
+    def __init__(self, context, dictionary):
         self.log_probability = context.log_probability
+        self.log_probabilities = context.log_probabilities
         self.lex = dictionary
-        self.weight = weight
-        self.width = width
+
+    @lru_cache(maxsize=4096)
+    def characters(self, reading):
+        """傳回單字及詞庫分數，另傳回不在詞庫順序內的字的分數。"""
+        ranks = self.lex.ranks(reading)
+        return {word: -0.8 * math.log1p(rank) for word, rank in ranks.items()}, -0.8 * math.log1p(len(ranks))
+
+    @lru_cache(maxsize=4096)
+    def words(self, phones):
+        """傳回詞及詞庫分數。第二項是切音不符，只有原組字可以採用的詞。"""
+        found, others = {}, {}
+        for word, frequency in self.lex.get(''.join(phones), {}).items():
+            if len(word) == len(phones):
+                known = compatible(word, phones, self.lex.singles)
+                (found if known else others)[word] = min(2, 0.35 * math.log1p(frequency)) - 0.8
+        return found, others
 
     def options(self, readings, start, end, native='', extra=()):
         """傳回同一段讀音的字詞及詞庫分數，單字另含 extra 內的字。"""
-        entries = self.lex.get(''.join(readings[start:end]), {})
-        length = end - start
-        if length == 1 and readings[start][-1] == ANY:
-            ranks = self.lex.ranks(readings[start])
-            return {word: -0.8 * math.log1p(ranks.get(word, len(ranks))) for word in {**ranks, **dict.fromkeys(extra)}}
-        if length == 1:
-            words = dict.fromkeys(word for word in entries if len(word) == 1)
-            words.update(dict.fromkeys(extra))
-            return {word: -0.8 * math.log1p(rank) for rank, word in enumerate(words)}
-        return {word: min(2, 0.35 * math.log1p(frequency)) - 0.8 for word, frequency in entries.items()
-                if len(word) == length and (word == native[start:end]
-                                            or compatible(word, readings[start:end], self.lex.singles))}
+        if end - start == 1:
+            found, unlisted = self.characters(readings[start])
+            others = [char for char in extra if char not in found]
+            if readings[start][-1] != ANY:
+                return {**found, **{char: -0.8 * math.log1p(len(found) + i) for i, char in enumerate(others)}}
+            return {**found, **dict.fromkeys(others, unlisted)} if others else found
+        found, others = self.words(tuple(readings[start:end]))
+        word = native[start:end]
+        return {**found, word: others[word]} if word in others else found
 
     def extend(self, history, text):
         """傳回接上 text 後的字元統計分數與新前文。"""
@@ -324,24 +371,48 @@ class LatticePaths:
             history = gram & HISTORY
         return score, history
 
-    def ranked(self, readings, posterior, limit, native=''):
+    def append_characters(self, readings, posterior, start, shared, reached, search):
+        """接上一個單字。同音字很多，一次算完，只留下可能進入下一步的整句。"""
+        row = posterior[start]
+        options = self.options(readings, start, start + 1, extra=row)
+        if not options:
+            return
+        chars = ''.join(options)
+        local = np.array([prior + search.sound * row.get(char, MISSING) for char, prior in options.items()])
+        local[local < local.max() - search.margin] = -math.inf
+        members = [(history, text, score) for history, group in shared.items() for text, score in group]
+        gained = {history: self.log_probabilities(history, chars) for history in shared}
+        scores = np.array([gained[history] + (score + local) for history, _, score in members])
+        lowest = -math.inf
+        if start + 1 < len(readings) and scores.size > search.width:
+            lowest = np.partition(scores, -search.width, axis=None)[-search.width]
+        for i, j in np.argwhere((scores >= lowest) & (scores > -math.inf)).tolist():
+            history, text, _ = members[i]
+            composed, score = text + chars[j], float(scores[i, j])
+            existing = reached.get(composed)
+            if existing is None or score > existing[0]:
+                reached[composed] = score, (history << 16 | ord(chars[j])) & HISTORY
+
+    def ranked(self, readings, posterior, limit, search, native=''):
+        """傳回分數最高的 limit 句及分數。"""
         # 文字相同時只保留分數最高的分詞，避免同一候選佔滿前幾名。
         paths = [dict() for _ in range(len(readings) + 1)]
         paths[0][''] = (0.0, BOUNDARY)
         for start, paths_at_start in enumerate(paths[:-1]):
             if not paths_at_start:
                 continue
-            prefixes = nsmallest(self.width, paths_at_start.items(), key=lambda item: (-item[1][0], item[0]))
+            prefixes = nsmallest(search.width, paths_at_start.items(), key=lambda item: (-item[1][0], item[0]))
             # 字元統計只看前三字，前三字相同的整句共用一次計算。
             shared = {}
             for text, (prefix_score, history) in prefixes:
                 shared.setdefault(history, []).append((text, prefix_score))
-            for end in range(start + 1, min(start + 8, len(readings)) + 1):
+            self.append_characters(readings, posterior, start, shared, paths[start + 1], search)
+            for end in range(start + 2, min(start + 8, len(readings)) + 1):
                 reached = paths[end]
-                scored = [(prior + self.weight * sum(row.get(char, MISSING)
-                                                     for row, char in zip(posterior[start:end], word)), word)
-                          for word, prior in self.options(readings, start, end, native, posterior[start]).items()]
-                worst = max(scored)[0] - self.MARGIN if scored else 0
+                scored = [(prior + search.sound * sum(row.get(char, MISSING)
+                                                      for row, char in zip(posterior[start:end], word)), word)
+                          for word, prior in self.options(readings, start, end, native).items()]
+                worst = max(scored)[0] - search.margin if scored else 0
                 for local, word in scored:
                     if local < worst:
                         continue
@@ -357,6 +428,47 @@ class LatticePaths:
         final = [(text, value + self.log_probability(history << 16 | BOUNDARY))
                  for text, (value, history) in paths[-1].items()]
         return nsmallest(limit, final, key=lambda item: (-item[1], item[0]))
+
+    def swapped(self, text, readings, posterior, native, count):
+        """把 text 中的詞換成其他同音詞，傳回最多 count 句。每句可換好幾處，彼此不重疊，較可能的先換。"""
+        histories = [BOUNDARY]
+        for char in text:
+            histories.append((histories[-1] << 16 | ord(char)) & HISTORY)
+        found = []
+        for start in range(len(text) - 1):
+            for end in range(start + 2, min(start + SWAP_LENGTH, len(text)) + 1):
+                rows, after = posterior[start:end], text[end:end + 3]
+
+                def sound(word):
+                    return SWAP_SOUND * sum(max(row.get(char, SWAP_FLOOR), SWAP_FLOOR) for row, char in zip(rows, word))
+
+                def usual(word):
+                    # 只需比較換掉的詞和後面三個字，其餘的字元統計不變。
+                    return self.extend(histories[start], word + after)[0]
+
+                current = text[start:end]
+                scores = {word: prior + sound(word)
+                          for word, prior in self.options(readings, start, end, native).items() if word != current}
+                likely = nsmallest(6, scores, key=lambda word: (-scores[word], word))
+                if likely:
+                    base = sound(current) + usual(current)
+                    found += [(base - scores[word] - usual(word), start, end, word) for word in likely]
+        changes = []
+        for behind, start, end, word in sorted(found):
+            if behind > SWAP_BEHIND:
+                break
+            group = next((group for group in changes if all(end <= a or b <= start for a, b, _ in group)), None)
+            if group is None and len(changes) < count:
+                changes.append(group := [])
+            if group is not None:
+                group.append((start, end, word))
+        texts = []
+        for group in changes:
+            chars = list(text)
+            for start, end, word in group:
+                chars[start:end] = word
+            texts.append(''.join(chars))
+        return texts
 
     def evidence(self, text, readings, posterior):
         """傳回固定文字的字元統計分數，以及最佳分詞的詞庫分數。"""

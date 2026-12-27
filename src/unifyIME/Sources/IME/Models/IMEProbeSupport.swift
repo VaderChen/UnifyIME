@@ -29,6 +29,7 @@ final class IMEProbeEngine {
 
     private var committedBuffer = ""
     private var committedCursor = 0
+    private var precedingEnglish: (left: String, value: PrecedingEnglish) = ("", .none)
     private var lastCommittedReadingsDisplay = ""
     private var compositionAnchorCursor: Int?
     private var compositionCursorIndex: Int?
@@ -99,7 +100,7 @@ final class IMEProbeEngine {
     }
 
     private func unifiedState() -> UnifiedCompositionState {
-        targetState[primaryTargetID] ?? UnifiedCompositionState(
+        var state = targetState[primaryTargetID] ?? UnifiedCompositionState(
             readings: readings,
             trailingReadings: trailingReadings,
             currentReading: currentReading,
@@ -109,6 +110,11 @@ final class IMEProbeEngine {
             segmentOverrides: Dictionary(uniqueKeysWithValues: segmentOverrides.map { (CompositionSegmentKey(start: $0.key.start, length: $0.key.length, reading: $0.key.reading), $0.value) }),
             explicitLockedKeys: Set(explicitLockedKeys.map { CompositionSegmentKey(start: $0.start, length: $0.length, reading: $0.reading) })
         )
+        let left = String(committedBuffer.prefix(compositionAnchorCursor ?? committedCursor)
+            .suffix(CommitModelRequest.leftContextLength))
+        if left != precedingEnglish.left { precedingEnglish = (left, PrecedingEnglish(text: left)) }
+        state.precedingEnglish = precedingEnglish.value
+        return state
     }
 
     private func multiTargetState() -> MultiTargetCompositionState {
@@ -285,8 +291,9 @@ final class IMEProbeEngine {
         if CommitModel.isReplay, let model = CommitModel.shared,
            let request = CommitModelRequest(baseline: baseline, state: unifiedState(),
                                             left: String(committedBuffer.prefix(insertion))) {
-            output = model.replayAnswer(request)
-            model.noteCommitted(request, output)
+            let answer = model.replayAnswer(request)
+            model.noteCommitted(answer)
+            output = answer.text
         } else {
             output = baseline
         }
