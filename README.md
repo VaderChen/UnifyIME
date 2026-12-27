@@ -27,7 +27,7 @@
 
 ## 安裝與啟用
 
-最新版 **1.26.1226 build 0804** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **17.6 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1226-build-0804/UnifyIME-1.26.1226-build-0804-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1226-build-0804)
+最新版 **1.26.1227 build 1705** 適用於 Apple 晶片（arm64）與 macOS 15 以上。主 DMG 約 **17.8 MB**。Intel Mac 可依下方說明從原始碼建置 x86_64 版本。[下載 arm64 安裝包](https://github.com/VaderChen/UnifyIME/releases/download/v1.26.1227-build-1705/UnifyIME-1.26.1227-build-1705-arm64.dmg) · [發布與校驗檔](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1227-build-1705)
 
 1. 開啟下載的 DMG。
 2. 雙擊帶有全一輸入法圖示的 **「安裝全一輸入法」**，程式會自動安裝並啟動輸入法。
@@ -42,13 +42,13 @@
 
 ### 啟用本機選字模型
 
-**從舊版升級時，OTA 會先更新主程式。**已安裝 build 0733 或 0834 的權重時可直接沿用，不必重新下載。build 1902 及更早版本的權重不能搭配本版。若要使用本機 AI，請在更新後從輸入法選單選「下載本機選字模型…」。已驗證的相同執行環境可沿用，只需下載約 **395 MB** 的新權重。安裝完成前仍可用純詞庫輸入。
+**從舊版升級時，OTA 會先更新主程式。**已安裝 build 0733、0834 或 0804 的權重時可直接沿用，不必重新下載。build 1902 及更早版本的權重不能搭配本版。若要使用本機 AI，請在更新後從輸入法選單選「下載本機選字模型…」。已驗證的相同執行環境可沿用，只需下載約 **395 MB** 的新權重。安裝完成前仍可用純詞庫輸入。
 
 **首次安裝 AI** 時，請從輸入法選單選「下載本機選字模型…」。執行環境和權重合計約 **515 MB**。確認視窗會顯示實際下載大小。按 **「下載並安裝」** 或 Return 開始下載，按「取消」或 Esc 關閉確認視窗。
 
 安裝視窗顯示下載階段、已下載大小和百分比，並提供取消操作。下載期間仍可使用規則排序。安裝驗證後，可從選單開關 **「使用本機 AI 輔助選字」**，排序與讀音校正在 Mac 上離線執行。
 
-要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1226-build-0804)
+要離線安裝，先從同一份 Release 下載獨立執行環境 `UnifyIME-CommitModel-Runtime-arm64.zip` 和模型權重 `UnifyIME-CommitModel-arm64.tar.gz.01`，將兩個檔案放在同一目錄。從輸入法選單選擇 **「從本機檔案安裝模型…」** 並指定該目錄，或執行下列指令。模型及執行環境保存在 `~/Library/Application Support/UnifyIME/CommitModel/`。[Release 附件](https://github.com/VaderChen/UnifyIME/releases/tag/v1.26.1227-build-1705)
 
 ```sh
 "$HOME/Library/Input Methods/全一輸入法.app/Contents/MacOS/UnifyIME" \
@@ -180,6 +180,17 @@ UNIFYIME_NOTARY_PROFILE="你的公證設定名稱" zsh pack.command
 可用 `--arch=arm64` 或 `--arch=x86_64` 指定架構，`--no-build` 使用 `dist` 中既有的 app。其餘參數請執行 `zsh pack.command --help`。設定 `UNIFYIME_SKIP_NOTARIZE=1` 只會產生檔名標示 `LOCAL-ONLY` 的本機用途版本。
 
 ## 最近修正與驗證
+
+### 1.26.1227 build 1705
+
+縮短按 Enter 送出前的等待，並改善省略聲調和中英混打的選字。AI 權重不變，已安裝 build 0733、0834 或 0804 的權重時不必重新下載。
+
+- **按 Enter 的等待**：以每鍵約 80 毫秒輸入，中英混打平均由 37 毫秒減至 3 毫秒，同時省略聲調時由 103 毫秒減至 10 毫秒。
+- **省略聲調**：2,000 段文章的錯字由 989 減至 814。
+- **中英混打**：2,000 句的全對句數由 1,687 增至 1,773。同時省略聲調時，1,815 句由 1,343 增至 1,486。
+- 前文出現過的英文名稱，較不會被拆開或變成中文。
+
+打全聲調的文章大致持平。沒有前文的單句主測略退，全對段數由 1,118 減至 1,111。[實測方法、退步案例與限制](doc/發布驗證_20261227_1705.md)
 
 ### 1.26.1226 build 0804
 
